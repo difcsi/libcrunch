@@ -1346,11 +1346,13 @@ extern inline unsigned *(__attribute__((always_inline,gnu_inline/*,pure,__const_
 #define SIZE_STORED(ptr) (__libcrunch_size_stored_loc(ptr))
 
 extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __shadow_store_bounds_for)(void **stored_pointer_addr, __libcrunch_bounds_t val_bounds, struct uniqtype *t);
-extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __shadow_store_bounds_for)(void **stored_pointer_addr, __libcrunch_bounds_t val_bounds, struct uniqtype *t)
+extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __shadow_store_bounds_for)(void **stored_pointer_addr, __libcrunch_bounds_t val_bounds, struct uniqtype *t __attribute__((unused)))
 {
 	/* This is necessary for polymorphic code requiring "grubbed" pointer type info
 	 * -- see crunchbound. */
+#ifndef LIBCRUNCH_NO_POINTER_TYPE_INFO
 	if (!t) val_bounds = __libcrunch_make_invalid_bounds(/* HACK */ *stored_pointer_addr);
+#endif
 	/* HMM. Stick with XOR top-three-bits thing for the base.
 	 * we need {0000,0555} -> {7000,7555}
 	 *         {2aaa,2fff} -> {5aaa,5fff}
