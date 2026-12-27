@@ -857,6 +857,9 @@ void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bou
 	/* Never cache invalid bounds or max bounds. */
 	if (__libcrunch_bounds_invalid(ptr_bounds, ptr)) return;
 	if (__libcrunch_get_limit(ptr_bounds, ptr) == (void*) -1) return;
+	struct big_allocation *b;
+	struct allocator *a = __liballocs_leaf_allocator_for(ptr, &b);
+	if (!a || !a->is_cacheable) return;
 	__libcrunch_bounds_t from_cache = __fetch_bounds_from_cache(ptr, ptr, t, t->pos_maxoff);
 	if (__libcrunch_bounds_invalid(from_cache, ptr))
 	{
