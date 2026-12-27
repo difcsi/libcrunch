@@ -3461,7 +3461,7 @@ class crunchBoundVisitor = fun enclosingFile ->
     let l = instrLoc !currentInst in
     match !currentFunc with
         None -> (* expression outside function *) SkipChildren
-      | Some(_) when (match outerE with SizeOfE(subE) -> isVariableLengthArray (Cil.typeOf subE) | _ -> false) -> SkipChildren
+      | Some(_) when (match outerE with SizeOfE(subE) -> isVariablyModified (Cil.typeOf subE) | _ -> false) -> SkipChildren
       | Some(f) -> 
           let boundsType, boundsCompinfo, boundsBaseFi, boundsSizeFi = findBoundsType enclosingFile.globals
           in
@@ -3539,8 +3539,13 @@ class crunchBoundVisitor = fun enclosingFile ->
                         Lval(Var(tmpVarR), NoOffset)
                     )
                 in
+                let targetSize = match simplifiedE with
+                    BinOp(_, originalE1, _, _) when isPointerToVariableLengthArray (Cil.typeOf originalE1) ->
+                        SizeOfE(Lval(Mem(originalE1), NoOffset))
+                  | _ -> SizeOf (unifyPointerTargetTypes (Cil.typeOf e1) (Cil.typeOf e2))
+                in
                 BinOp(Div, CastE(Explicit, longType, BinOp(MinusA, e1ToUse, e2ToUse, ulongType)), 
-                    CastE(Explicit, longType, SizeOf (unifyPointerTargetTypes (Cil.typeOf e1) (Cil.typeOf e2))),
+                    CastE(Explicit, longType, targetSize),
                     (* ptrdiff_t *) longType)
           | CastE(kind, targetT, subex) (* <-- this is "e" *) -> (
               let subexT = Cil.typeOf subex in 
