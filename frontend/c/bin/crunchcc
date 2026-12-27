@@ -20,6 +20,11 @@ from allocscc import AllocsCC
 
 class CrunchCC(AllocsCC):
     
+    def getBasicCompilerCommand(self):
+        if self.onlyPreprocessing() and not "ALLOCSCC_CC" in os.environ:
+            return self.getPlainCCompilerCommand()
+        return AllocsCC.getBasicCompilerCommand(self)
+
     def getIncludeArgs(self, sourceFiles):
         # PROBLEM: if we have a mixture of C and preprocessed-but-non-C, this will break.
         return AllocsCC.getIncludeArgs(self, sourceFiles) + \
