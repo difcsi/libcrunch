@@ -112,6 +112,21 @@ let rec uncastExpr e =
         CastE(_, castT, subE) -> uncastExpr subE
         | _ -> e
 
+let rec isVariableLengthArray t = match Cil.unrollType t with
+    TArray(at, Some(boundExpr), _) -> constInt64ValueOfExpr boundExpr = None || isVariableLengthArray at
+  | TArray(at, None, _) -> isVariableLengthArray at
+  | _ -> false
+
+let rec isVariablyModified t = match Cil.unrollType t with
+    TPtr(pt, _) -> isVariablyModified pt
+  | TArray(_, None, _) as at -> isVariableLengthArray at
+  | TArray(et, _, _) as at -> isVariableLengthArray at || isVariablyModified et
+  | _ -> false
+
+let isPointerToVariableLengthArray t = match Cil.unrollType t with
+    TPtr(pt, _) -> isVariableLengthArray pt
+  | _ -> false
+
 let castDropsQualifiers sourceT targetT =
     match Cil.unrollType sourceT, Cil.unrollType targetT with
         TPtr(sourcePt, _), TPtr(targetPt, _) ->
@@ -138,6 +153,7 @@ let rec simplifyPtrExprs someE =
         let typeSigNoAttrs = Cil.typeSigWithAttrs (fun attrs -> [])
         in
         if typeSigNoAttrs subT = typeSigNoAttrs (Cil.typeOf simplifiedSubE)
+            && not (isPointerToVariableLengthArray subT)
             && not (castDropsQualifiers (Cil.typeOf simplifiedSubE) subT)
         then simplifiedSubE else CastE(kind, subT, simplifiedSubE)
     |AddrOf(Var(vi), offs) -> AddrOf(Var(vi), simplifyOffset offs)
@@ -153,15 +169,6 @@ let rec simplifyPtrExprs someE =
         Lval(Var v, offsetFromList((offsetToList aoff) @ (offsetToList off)))
    | AddrOf (Mem a, NoOffset)            -> a
    | _ -> withSubExprsSimplified
-
-let rec isVariableLengthArray t = match Cil.unrollType t with
-    TArray(at, Some(boundExpr), _) -> constInt64ValueOfExpr boundExpr = None || isVariableLengthArray at
-  | TArray(at, None, _) -> isVariableLengthArray at
-  | _ -> false
-
-let isPointerToVariableLengthArray t = match Cil.unrollType t with
-    TPtr(pt, _) -> isVariableLengthArray pt
-  | _ -> false
 
 let fieldsWithoutFlexibleArray ci = List.filter (fun fi -> match Cil.unrollType fi.ftype with
     TArray(_, None, _) -> false
@@ -383,6 +390,8 @@ let castNeedsFreshBounds sourceE targetT enclosingFile =
     let sourceConcrete = getConcreteType (decayArrayToCompatiblePointer sourceTS) in
     let targetConcrete = getConcreteType (decayArrayToCompatiblePointer targetTS) in
     typeNeedsBounds targetT enclosingFile
+    && not ((isPointerToVariableLengthArray sourceT || isPointerToVariableLengthArray targetT)
+        && getConcreteType sourceTS = getConcreteType targetTS)
     (* And the bounds are not trivial... *)
     && (not (isStaticallyNullPtr sourceE) && not (isStaticallyZero sourceE))
     (* AND either the cast-from expr does not have bounds, or it has different bounds *)
@@ -706,7 +715,9 @@ let rec boundsDescrForExpr e currentFuncAddressTakenLocalNames localLvalToBounds
       | (* for pointer arithmetic, just use the raw input pointer's bounds *) 
         BinOp((PlusPI | IndexPI), ptrE, intE, ptrT) -> boundsDescrForExpr ptrE currentFuncAddressTakenLocalNames localLvalToBoundsFun tempLoadExprs wholeFile
       |  BinOp(MinusPI, ptrE, intE, ptrT) -> boundsDescrForExpr ptrE currentFuncAddressTakenLocalNames localLvalToBoundsFun tempLoadExprs wholeFile
-      | StartOf (Mem(BinOp((PlusPI | IndexPI | MinusPI), ptrE, _, _)), NoOffset) ->
+      | StartOf (Mem(ptrE), NoOffset) when (match ptrE with
+                BinOp((PlusPI | IndexPI | MinusPI), _, _, _) -> true
+              | _ -> isPointerToVariableLengthArray (Cil.typeOf ptrE)) ->
             boundsDescrForExpr ptrE currentFuncAddressTakenLocalNames localLvalToBoundsFun tempLoadExprs wholeFile
             
       | _ ->
@@ -1344,6 +1355,27 @@ let hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction help
     let _ = debug_print 1 ("Finished hoistAndCheckAdjustment; instrs are [" ^ 
         ( List.fold_left (fun s -> fun xi -> s ^ (instToString xi) ^ ",") "" resInstrs )^ "]\n") in let _ = flush stderr in
     res
+
+let typeOfRowPointer ptrE =
+    let ptrT = Cil.typeOf ptrE in
+    TNamed({ tname = "__typeof__(" ^ (expToString (BinOp(PlusPI, ptrE, zero, ptrT))) ^ ")"; ttype = ptrT; treferenced = true }, [])
+
+let hoistAndCheckRowStep ~isBeingDerefed enclosingFile enclosingFunction helperFunctions uniqtypeGlobals originalPtrExp ptrExp intExp localLvalToBoundsFun currentFuncAddressTakenLocalNames currentInst tempLoadExprs = 
+    let rec elementType t = match Cil.unrollType t with
+        TArray(at, _, _) -> elementType at
+      | _ -> t
+    in
+    let rowLval = (Mem(originalPtrExp), NoOffset) in
+    let elemT = elementType (Cil.typeOf (Lval(rowLval))) in
+    let rowLength = BinOp(Div, SizeOfE(Lval(rowLval)), SizeOf(elemT), ulongType) in
+    let step = if isStaticallyZero intExp then zero
+        else BinOp(Mult, CastE(Explicit, longType, intExp), CastE(Explicit, longType, rowLength), longType)
+    in
+    let tempVar, checkInstrs = hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction helperFunctions uniqtypeGlobals
+        (CastE(Explicit, TPtr(elemT, []), ptrExp)) step false
+        localLvalToBoundsFun currentFuncAddressTakenLocalNames currentInst tempLoadExprs
+    in
+    (CastE(Explicit, typeOfRowPointer originalPtrExp, Lval(Var(tempVar), NoOffset)), checkInstrs)
 
 let hoistCast exprTmpVar enclosingFile enclosingFunction helperFunctions uniqtypeGlobals castFromExp castExp castToTS localLvalToBoundsFun currentFuncAddressTakenLocalNames currentInst tempLoadExprs = 
     let loc = instrLoc currentInst in
@@ -3355,9 +3387,26 @@ class crunchBoundVisitor = fun enclosingFile ->
                                         (false, false) (* i.e. *not* possibly OOB, once we've checked. *)
                                     else (true, false)
                             in
-                            if (not isNotStaticallyInBounds) || isVariableLengthArray exprType then
+                            if (not isNotStaticallyInBounds) then
                                 (* simple recursive call *)
                                 hoistIndexing rest lhost (offsetsOkayWithoutCheck @ [Index(indexExp, ign)]) origHost (prevOffsetList @ [Index(indexExp, ign)])
+                            else if isVariableLengthArray exprType then
+                                let (outerHost, outerOff) = outerLv in
+                                let outerPrefix = List.filteri (fun i -> fun _ -> i < List.length prevOffsetList) (offsetToList outerOff) in
+                                let rowPtr, checkInstrs = hoistAndCheckRowStep
+                                    ~isBeingDerefed:(not weAreUnderAddrOf)
+                                    enclosingFile theFunc
+                                    helperFunctions uniqtypeGlobals 
+                                    (Cil.mkAddrOrStartOf (outerHost, offsetFromList outerPrefix))
+                                    (Cil.mkAddrOrStartOf (lhost, offsetFromList offsetsOkayWithoutCheck))
+                                    intExp
+                                    localLvalToBoundsFun
+                                    !currentFuncAddressTakenLocalNames
+                                    !currentInst
+                                    tempLoadExprs
+                                in
+                                self#queueInstr checkInstrs;
+                                hoistIndexing rest (Mem(rowPtr)) [] origHost (prevOffsetList @ [Index(intExp, ign)])
                             else 
                                 (* if we started with x[i].rest, 
                                  * make a temporary to hold &x[0] + i, 
@@ -3663,11 +3712,27 @@ class crunchBoundVisitor = fun enclosingFile ->
                 e
             end
           | Some(ptrExp, intExp) -> 
-                if isPointerToVariableLengthArray (Cil.typeOf ptrExp)
-                    || not (exprNeedsBounds ptrExp enclosingFile) then e
+                if not (exprNeedsBounds ptrExp enclosingFile) then e
                 else if isStaticallyZero intExp then begin
                     debug_print 1 ("Leaving expression alone because its adjustment is always zero: " ^ (expToString e) ^ "\n");
                     e
+                end
+                else if isPointerToVariableLengthArray (Cil.typeOf ptrExp) then begin
+                    let originalPtrExp = match simplifiedE with
+                        BinOp(_, originalPtrE, _, _) -> originalPtrE
+                      | _ -> failwith "internal error: pointer arithmetic was not a binary operation"
+                    in
+                    let rowPtr, checkInstrs = hoistAndCheckRowStep ~isBeingDerefed:false
+                                    enclosingFile f
+                                    helperFunctions uniqtypeGlobals 
+                                    originalPtrExp ptrExp intExp
+                                    (boundsLvalForLocalLval boundsLocals f enclosingFile)
+                                    !currentFuncAddressTakenLocalNames
+                                    !currentInst
+                                    tempLoadExprs
+                    in
+                    self#queueInstr checkInstrs;
+                    rowPtr
                 end
                 else begin
                     debug_print 1 ("Not top-level, so rewrite to use temporary\n");
