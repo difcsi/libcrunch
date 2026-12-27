@@ -46,18 +46,19 @@ class CrunchBCC(CrunchCC):
         self.debugMsg("Defines are: " + str(to_return) + "\n")
         return to_return
     
-    def doPostLinkMetadataBuild(self, outputFile):
+    def doPostLinkMetadataBuild(self, outputFile, stripRelocs):
         # SoftBound doesn't need metadata (er, hopefully)
         return 0 if "-DLIBCRUNCH_NO_POINTER_TYPE_INFO" in self.getDefines() else \
-            CrunchCC.doPostLinkMetadataBuild(self, outputFile)
+            CrunchCC.doPostLinkMetadataBuild(self, outputFile, stripRelocs)
 
     def getStubGenCompileArgs(self):
         # We have to include the CIL inlines with the appropriate flags
         # and then define the init, fini and argwise hooks
         # so that they do the shadow bounds stack stuff
-        return ["-include", self.getLibAllocsBaseDir() + "/include/uniqtype.h"] \
+        return CrunchCC.getStubGenCompileArgs(self) \
             + self.getDefines() \
-            + ["-include", \
+            + ["-include", self.getLibAllocsBaseDir() + "/contrib/liballocstool/include/uniqtype-defs.h", \
+                "-include", \
                 LIBCRUNCH_BASE + "/include/libcrunch_cil_inlines.h"] \
             + (["-include", \
                 LIBCRUNCH_BASE + "/include/stubgen_softbound.h"] \
@@ -76,28 +77,15 @@ class CrunchBCC(CrunchCC):
     def getCillyArgs(self, sourceFiles):
         if self.onlyPreprocessing():
             return AllocsCC.getCillyArgs(self, sourceFiles)
-        # PROBLEM: we only want to -include if we're compiling a C file. 
-        # Note that normally cilly will figure out when we're compiling
-        # a .S file, say, and only pass options that are relevant. But
-        # it would be asking too much in this case. 
-        
-        allSourceFilesAreC = True
-        for sourceFile in sourceFiles:
-            if sourceFile.lang != "c" and not sourceFile.endswith(".c"):
-                allSourceFilesAreC = False
-        
         includeArgs = []
         defines = self.getDefines()
 
-        if len(sourceFiles) > 0 and allSourceFilesAreC:
+        if len(sourceFiles) > 0 and self.areAllSourceFilesC(sourceFiles):
             # We can only do trumptr, and anything else that involves -include, 
             # if we're compiling only C files.
             # temporary HACK to strip line numbers after preprocess
             #"--commPrintLn",
             includeArgs = [ \
-            "-include", self.getLibAllocsBaseDir() + "/include/uniqtype-defs.h", \
-            "-include", \
-                LIBCRUNCH_BASE + "/include/libcrunch_cil_inlines.h", \
             "--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/ptrintarith/ptrintarith.cmxs"), "--doptrintarith", \
             "--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/crunchbound/crunchbound.cmxs"), "--docrunchbound", \
             ] + (["--void-ptr-has-bounds"] if "-DLIBCRUNCH_VOID_POINTERS_HAVE_BOUNDS" in defines else []) \
