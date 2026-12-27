@@ -3421,8 +3421,8 @@ class crunchBoundVisitor = fun enclosingFile ->
                         Lval(Var(tmpVarR), NoOffset)
                     )
                 in
-                BinOp(Div, BinOp(MinusA, e1ToUse, e2ToUse, ulongType), 
-                    SizeOf (unifyPointerTargetTypes (Cil.typeOf e1) (Cil.typeOf e2)),
+                BinOp(Div, CastE(Explicit, longType, BinOp(MinusA, e1ToUse, e2ToUse, ulongType)), 
+                    CastE(Explicit, longType, SizeOf (unifyPointerTargetTypes (Cil.typeOf e1) (Cil.typeOf e2))),
                     (* ptrdiff_t *) longType)
           | CastE(kind, targetT, subex) (* <-- this is "e" *) -> (
               let subexT = Cil.typeOf subex in 
