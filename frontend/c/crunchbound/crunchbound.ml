@@ -2778,7 +2778,16 @@ class crunchBoundVisitor = fun enclosingFile ->
                   if (match calledE with Lval(Var(fvi), NoOffset)
                         when (varIsOurs fvi || fvi.vname = "__builtin_va_arg") -> true
                     | _ -> false)
-                  then changedInstrs
+                  then changedInstrs @ (match (calledE, List.map uncastExpr es) with
+                        (Lval(Var({vname = "__builtin_va_arg"; _}), NoOffset), [_; _; AddrOf(destLv)]) ->
+                            List.flatten (List.map (fun ptrE -> match ptrE with
+                                Lval(ptrLv) ->
+                                    doNonLocalPointerStoreInstr ~useVoidPP:false ptrE
+                                        (pointeeUniqtypeGlobalPtr ptrE enclosingFile uniqtypeGlobals)
+                                        ptrLv (MustFetch(UnknownOrigin)) l enclosingFile f uniqtypeGlobals helperFunctions
+                              | _ -> failwith "impossible: lval yielded non-lv"
+                            ) (containedPointerExprsForExpr (Lval(destLv))))
+                      | _ -> [])
                   else
                     let passesBounds = List.fold_left (fun acc -> fun argExpr -> 
                         acc || (* isNonVoidPointerType (Cil.typeOf argExpr) *)
