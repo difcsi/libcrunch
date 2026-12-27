@@ -2418,15 +2418,102 @@ static void cache_containment_facts(struct uniqtype *ultimate_u,
 	// TODO: fill me in once we know what we want to cache.
 }
 
+struct bounds_query
+{
+	struct allocator *a;
+	const char *alloc_start;
+	const char *alloc_limit;
+	struct uniqtype *alloc_uniqtype;
+};
+struct range
+{
+	const char *base;
+	const char *limit;
+};
+static _Bool is_stack_allocator(struct allocator *a)
+{
+	return a == &__stackframe_allocator || a == &__stack_allocator;
+}
+static _Bool is_static_allocator(struct allocator *a)
+{
+	return a == &__static_symbol_allocator || a == &__static_section_allocator
+		|| a == &__static_segment_allocator || a == &__static_file_allocator;
+}
+static void include_range(struct range *r, struct range other)
+{
+	if (!r->base || other.base < r->base) r->base = other.base;
+	if (!r->limit || other.limit > r->limit) r->limit = other.limit;
+}
+
+static unsigned long size_without_flexible_array(struct uniqtype *u)
+{
+	if (UNIQTYPE_HAS_KNOWN_LENGTH(u)) return u->pos_maxoff;
+	unsigned long size = 0;
+	for (unsigned i = 0; i < UNIQTYPE_COMPOSITE_MEMBER_COUNT(u); ++i)
+	{
+		struct uniqtype_rel_info *m = &u->related[i];
+		if (!m->un.memb.ptr) continue;
+		unsigned long end = m->un.memb.off + size_without_flexible_array(m->un.memb.ptr);
+		if (end > size) size = end;
+	}
+	return size;
+}
+
+static struct range range_of_member(struct uniqtype *u, struct uniqtype_rel_info *m, struct range around, _Bool is_frame)
+{
+	struct range r = { around.base + m->un.memb.off, around.limit };
+	struct uniqtype *member_t = m->un.memb.ptr;
+	if (UNIQTYPE_HAS_KNOWN_LENGTH(member_t))
+	{
+		const char *limit = r.base + member_t->pos_maxoff;
+		if (is_frame || limit < r.limit) r.limit = limit;
+	}
+	else if (is_frame)
+	{
+		for (unsigned i = 0; i < UNIQTYPE_COMPOSITE_MEMBER_COUNT(u); ++i)
+		{
+			const char *start = around.base + u->related[i].un.memb.off;
+			if (u->related[i].un.memb.ptr && start > r.base && start < r.limit) r.limit = start;
+		}
+		const char *limit = r.base + size_without_flexible_array(member_t);
+		if (limit > r.limit) r.limit = limit;
+	}
+	return r;
+}
+
 struct bounds_cb_arg
 {
+	const struct bounds_query *q;
 	const struct uniqtype *passed_in_t;
 	unsigned target_offset;
 	_Bool success;
 	const struct uniqtype *matched_t;
 	const struct uniqtype *outermost_containing_array_t;
 	unsigned outermost_containing_array_type_span_start_offset;
+	const char *limit;
 };
+
+static const char *limit_within_containers(const struct bounds_query *q, struct uniqtype_containment_ctxt *ucc,
+	unsigned u_offset_from_search_start)
+{
+	struct range r = { q->alloc_start + u_offset_from_search_start, q->alloc_limit };
+	for (; ucc && ucc->u_container; ucc = ucc->next)
+	{
+		struct uniqtype *container = ucc->u_container;
+		_Bool is_frame = container == q->alloc_uniqtype && is_stack_allocator(q->a);
+		r.base -= ucc->u_offset_within_container;
+		if (UNIQTYPE_HAS_KNOWN_LENGTH(container) && r.base + container->pos_maxoff < r.limit)
+		{
+			r.limit = r.base + container->pos_maxoff;
+		}
+		if (UNIQTYPE_IS_COMPOSITE_TYPE(container))
+		{
+			const char *limit = range_of_member(container, ucc->u_containpos, r, is_frame).limit;
+			if (limit < r.limit) r.limit = limit;
+		}
+	}
+	return r.limit;
+}
 
 static _Bool bounds_cb(struct uniqtype *u, struct uniqtype_containment_ctxt *ucc,
 	unsigned u_offset_from_search_start, void *arg_void)
@@ -2498,6 +2585,7 @@ static _Bool bounds_cb(struct uniqtype *u, struct uniqtype_containment_ctxt *ucc
 		assert(u->pos_maxoff == arg->passed_in_t->pos_maxoff);
 		arg->success = 1;
 		arg->matched_t = u;
+		arg->limit = limit_within_containers(arg->q, ucc, u_offset_from_search_start);
 		cache_containment_facts(u, ucc);
 
 		return 1;
@@ -2506,29 +2594,6 @@ static _Bool bounds_cb(struct uniqtype *u, struct uniqtype_containment_ctxt *ucc
 	assert(0);
 	__builtin_unreachable();
 }
-
-static _Bool is_stack_allocator(struct allocator *a)
-{
-	return a == &__stackframe_allocator || a == &__stack_allocator;
-}
-static _Bool is_static_allocator(struct allocator *a)
-{
-	return a == &__static_symbol_allocator || a == &__static_section_allocator
-		|| a == &__static_segment_allocator || a == &__static_file_allocator;
-}
-
-struct bounds_query
-{
-	struct allocator *a;
-	const char *alloc_start;
-	const char *alloc_limit;
-	struct uniqtype *alloc_uniqtype;
-};
-struct range
-{
-	const char *base;
-	const char *limit;
-};
 
 /* What we're really asking about is the regularity of the memory around obj,
  * when considered in strides of t->pos_maxoff. It doesn't matter what t is.
@@ -2539,6 +2604,7 @@ static _Bool find_type(const struct bounds_query *q, const char *obj, const stru
 	unsigned t_sz = t->pos_maxoff > 0 ? t->pos_maxoff : 1;
 	if ((unsigned long) (obj - q->alloc_start) >= q->alloc_uniqtype->pos_maxoff) return 0;
 	struct bounds_cb_arg arg = {
+		.q = q,
 		.passed_in_t = t,
 		.target_offset = obj - q->alloc_start
 	};
@@ -2549,27 +2615,29 @@ static _Bool find_type(const struct bounds_query *q, const char *obj, const stru
 	if (array_t)
 	{
 		out->base = q->alloc_start + arg.outermost_containing_array_type_span_start_offset;
-		out->limit = UNIQTYPE_HAS_KNOWN_LENGTH(array_t) ? out->base + array_t->pos_maxoff : q->alloc_limit;
+		out->limit = UNIQTYPE_HAS_KNOWN_LENGTH(array_t) ? out->base + array_t->pos_maxoff : arg.limit;
 	}
 	out->limit = out->base + (out->limit - out->base) / t_sz * t_sz;
+	if (out->limit == out->base) return 0;
 	return 1;
 }
 
 static struct range find_containing_object(const struct bounds_query *q, const char *obj)
 {
-	struct range found = { q->alloc_start, q->alloc_limit };
+	struct range found = { q->alloc_start, q->alloc_limit }, around = found;
 	if (!is_stack_allocator(q->a) && !is_static_allocator(q->a)) return found;
 	_Bool is_frame = is_stack_allocator(q->a);
 	struct uniqtype *u = q->alloc_uniqtype;
-	const char *u_start = q->alloc_start;
-	while (is_frame || u_start != obj)
+	while (is_frame || around.base != obj)
 	{
-		unsigned long target = obj - u_start;
+		unsigned long target = obj - around.base;
+		if (target >= u->pos_maxoff) break;
 		if (UNIQTYPE_IS_ARRAY_TYPE(u))
 		{
 			struct uniqtype *element_t = UNIQTYPE_ARRAY_ELEMENT_TYPE(u);
 			if (!element_t || !element_t->pos_maxoff) break;
-			u_start += target / element_t->pos_maxoff * element_t->pos_maxoff;
+			around.base += target / element_t->pos_maxoff * element_t->pos_maxoff;
+			if (around.base + element_t->pos_maxoff < around.limit) around.limit = around.base + element_t->pos_maxoff;
 			u = element_t;
 			continue;
 		}
@@ -2580,18 +2648,16 @@ static struct range find_containing_object(const struct bounds_query *q, const c
 		for (unsigned i = 0; i < UNIQTYPE_COMPOSITE_MEMBER_COUNT(u); ++i)
 		{
 			struct uniqtype_rel_info *m = &u->related[i];
-			if (!m->un.memb.ptr || target < m->un.memb.off
-				|| target - m->un.memb.off >= m->un.memb.ptr->pos_maxoff) continue;
-			const char *m_start = u_start + m->un.memb.off;
-			const char *m_limit = m_start + m->un.memb.ptr->pos_maxoff;
-			if (!nspanning || m_start < all.base) all.base = m_start;
-			if (!nspanning || m_limit > all.limit) all.limit = m_limit;
+			if (!m->un.memb.ptr) continue;
+			struct range r = range_of_member(u, m, around, is_frame);
+			if (obj < r.base || obj >= r.limit) continue;
+			include_range(&all, r);
 			member = m;
 			++nspanning;
 		}
 		if (nspanning && (is_frame || nspanning == 1)) found = all;
 		if (nspanning != 1) break;
-		u_start += member->un.memb.off;
+		around = all;
 		u = member->un.memb.ptr;
 		is_frame = 0;
 	}
