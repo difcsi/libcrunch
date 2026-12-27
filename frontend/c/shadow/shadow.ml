@@ -1523,7 +1523,8 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
              * apparent dereferencing exprs, like "sizeof a->b",
              * don't actually do derefs. *)
             let initiallyChangedE = match outerE with
-                SizeOfE(e) when not (isVariableLengthArray (Cil.typeOf e)) -> SizeOf(Cil.typeOf e)
+                SizeOfE(Const(CStr(_, _) | CWStr(_, _))) -> outerE
+              | SizeOfE(e) when not (isVariableLengthArray (Cil.typeOf e)) -> SizeOf(Cil.typeOf e)
               | x -> x
             in
             ChangeDoChildrenPost(initiallyChangedE, fun i -> i)

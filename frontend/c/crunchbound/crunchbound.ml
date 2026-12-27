@@ -3471,6 +3471,7 @@ class crunchBoundVisitor = fun enclosingFile ->
                 (* HACK around CIL's bonkers encoding of __builtin_va* primitives. *)
                 SizeOfE(Lval(Var(x), NoOffset)) when stringStartsWith x.vname "__builtin_"
                   -> initialSimplifiedE
+            | SizeOfE(Const(CStr(_, _) | CWStr(_, _))) -> initialSimplifiedE
             | SizeOfE(subE) -> SizeOf(Cil.typeOf subE)
             | _ -> initialSimplifiedE
           in
