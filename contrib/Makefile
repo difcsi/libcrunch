@@ -13,6 +13,8 @@ CONFIG_MK += \nLIBALLOCS := $(CONTRIB)/liballocs\n
 varlist += LIBALLOCS
 subconfigs += liballocs/contrib/config.mk
 
+liballocs/contrib/config.mk:
+	$(MAKE) -C liballocs/contrib config.mk
 
 .PHONY: build-liballocs-deps
 build-liballocs-deps:
@@ -20,7 +22,7 @@ build-liballocs-deps:
 
 .PHONY: configure-liballocs
 configure-liballocs: build-liballocs-deps
-	cd ${CONTRIB}/liballocs && ./autogen.sh && ./configure
+	cd ${CONTRIB}/liballocs && . contrib/env.sh && ./autogen.sh && ./configure
 	
 .PHONY: build-liballocs
 build-liballocs: configure-liballocs

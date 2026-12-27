@@ -24,12 +24,12 @@ LIBALLOCS_BASE ?= $(realpath $(LIBALLOCS))
 OCAMLFIND ?= ocamlfind
 CIL_INSTALL ?= $(LIBALLOCS_BASE)/tools/lang/c/cil
 CILLY ?= $(CIL_INSTALL)/bin/cilly
-CIL_TOOLS := trumptr vsimplemem vsimpleaddr crunchbound dumpreftypes ptrintarith shadow shadowprov alloclocals
+CIL_TOOLS := trumptr vsimplemem vsimpleaddr crunchbound dumpreftypes ptrintarith shadow alloclocals
 OCAMLFLAGS +=  -package findlib -I $(CIL_INSTALL)/lib/cil
 OCAMLFLAGS += -I $(dir $(THIS_MAKEFILE))/lib -I $(LIBALLOCS_BASE)/tools/lang/c/cilallocs #-I $(dir $(wildcard $(shell which $(CILLY))/../lib/ocaml/*/cil))
 OCAMLFLAGS += -g
 
-default: src lib cil sanity-tests shadowprov/shadowprov_weak.so shadowprov
+default: src lib cil sanity-tests
 
 .PHONY: cil
 cil: $(foreach t,$(CIL_TOOLS),$(t)/$(t).cmxs $(t)/$(t).cma)
