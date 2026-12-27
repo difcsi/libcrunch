@@ -26,13 +26,6 @@ unsigned long int __libcrunch_ptr_derivations = 0;
 unsigned long int __libcrunch_ptr_derefs = 0;
 unsigned long int __libcrunch_ptr_stores = 0;
 
-void **__libcrunch_bounds_bases_region_00;
-void **__libcrunch_bounds_bases_region_2a;
-void **__libcrunch_bounds_bases_region_7a;
-unsigned long *__libcrunch_bounds_sizes_region_00;
-unsigned long *__libcrunch_bounds_sizes_region_2a;
-unsigned long *__libcrunch_bounds_sizes_region_7a;
-
 static void print_libcrunch_exit_summary(void)
 {
 	if (__libcrunch_ptr_derefs == 0

@@ -56,7 +56,8 @@ int enumerate_operands(unsigned const char *ins, unsigned const char *end,
 		unsigned long */*p_reg*/, int */*p_mem_seg*/, unsigned long */*p_mem_off*/,
 		int */*p_fromreg1*/, int */*p_fromreg2*/, void */*arg*/),
 	void *arg
-	);
+	) __attribute__((weak));
+#pragma weak __uniqtype____EXISTS1___PTR__1
 void raw_exit(int) __attribute__((noreturn));
 /* argh: more from libsystrap, also stolen from libdwarfpp */
 enum dwarf_regs_x86_64
@@ -558,7 +559,8 @@ static void handle_sigsegv(int signum, siginfo_t *info, void *ucontext_as_void)
 	 * or emulate the access (no need to restart; but slower).
 	 * We can ask libsystrap to decode the instruction operands for us. */
 	did_fixup = 0;
-	int ret = enumerate_operands((unsigned const char *) faulting_code_address, 
+	if (!&enumerate_operands) MSGLIT("*** libsystrap was built without an operand decoder, so cannot fix up trapped pointers\n");
+	else enumerate_operands((unsigned const char *) faulting_code_address, 
 		(unsigned const char *) faulting_code_address + 16,
 		&ucontext->uc_mcontext,
 		saw_operand_cb,
@@ -2354,6 +2356,7 @@ void __wrap___notify_copy(void *dest, const void *src, size_t n)
 	 * gcc 4.9.2 miscompiles this by returning 0 (xor eax,eax).
 	 * HACK around this with an "out" label for now. */
 	if (!__libcrunch_bounds_bases_region_00) goto out;
+	static void *(*orig_memmove)(void *, const void *, size_t);
 	
 	// HACK: a bit stronger -- WHY? this breaks Softbound emulation unless we do the init here
 	// if (!__libcrunch_is_initialized) goto out;

@@ -59,8 +59,8 @@ void __libcrunch_trace_cache_eviction_ool(struct __libcrunch_memrange_cache_entr
 
 #ifndef LIBCRUNCH_CACHE_TEST
 void __real___liballocs_uncache_all(const void *allocptr, unsigned long size);
-void __wrap___liballocs_uncache_all(const void *allocptr, unsigned long size);
-void __wrap___liballocs_uncache_all(const void *allocptr, unsigned long size)
+void __liballocs_uncache_all(const void *allocptr, unsigned long size);
+void __liballocs_uncache_all(const void *allocptr, unsigned long size)
 {
 	__libcrunch_uncache_all(allocptr, size);
 	__real___liballocs_uncache_all(allocptr, size);
