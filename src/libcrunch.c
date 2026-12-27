@@ -866,6 +866,8 @@ void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bou
 	/* Never cache invalid bounds or max bounds. */
 	if (__libcrunch_bounds_invalid(ptr_bounds, ptr)) return;
 	if (__libcrunch_get_limit(ptr_bounds, ptr) == (void*) -1) return;
+	if (ptrval - (unsigned long) __libcrunch_get_base(ptr_bounds, ptr)
+			>= __libcrunch_get_size(ptr_bounds, ptr)) return;
 	struct big_allocation *b;
 	struct allocator *a = __liballocs_leaf_allocator_for(ptr, &b);
 	if (!a || !a->is_cacheable) return;
@@ -2854,6 +2856,10 @@ __libcrunch_bounds_t
 (const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
 	++__libcrunch_fetch_bounds_called; // TEMP
+	if (__libcrunch_ptr_trap_bits(ptr) == LIBCRUNCH_TRAP_INVALID)
+	{
+		return __make_bounds((unsigned long) -2, (unsigned long) -1);
+	}
 	if (!t)
 	{
 		report_untyped_fetch(__builtin_return_address(0));

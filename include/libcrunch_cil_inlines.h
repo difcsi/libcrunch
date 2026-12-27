@@ -1147,7 +1147,12 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 	/* We've failed a primary check, so tell the compiler what that means. */
 	if (!(pre_detrap_addr - naive_base >= size)) __builtin_unreachable();
 	// ensure valid bounds
-	if (__libcrunch_bounds_invalid(*p_derivedfrom_bounds, derivedfrom))
+	if (__libcrunch_bounds_invalid(*p_derivedfrom_bounds, derivedfrom)
+#if defined(LIBCRUNCH_USING_TRAP_PTRS) && !defined(LIBCRUNCH_NO_POINTER_TYPE_INFO)
+			|| (__libcrunch_ptr_trap_bits(derivedfrom) != LIBCRUNCH_TRAP_INVALID
+				&& __libcrunch_detrap(derivedfrom) - base > size)
+#endif
+	)
 	{
 		/* In the out-of-line fetch-bounds path is the code for cache lookup, 
 		 * fake bounds handling and calling liballocs. 
