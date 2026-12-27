@@ -1148,28 +1148,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 	/* We've failed a primary check, so tell the compiler what that means. */
 	if (!(pre_detrap_addr - naive_base >= size)) __builtin_unreachable();
 	// ensure valid bounds
-	if (__libcrunch_bounds_invalid(*p_derivedfrom_bounds, derivedfrom)
-#ifndef LIBCRUNCH_NO_POINTER_TYPE_INFO
-			||
-			/* Since we're 'experimentally' not widening bounds on cast to char*,
-			 * we need the secondary path to re-fetch them. FIXME: I think it'd
-			 * be better to use (after defining it) UNIQTYPE_IS_CHAR_8BIT_TYPE()
-			 * rather than linking to specific uniqtypes.
-			 *
-			 * Note that this only applies if we have type info. Otherwise we
-			 * should never be narrowing the bounds beyond the allocation limits,
-			 * or at least not expecting a cast to char* to widen them again. */
-#ifdef IN_LIBCRUNCH
-			(  t == pointer_to___uniqtype__signed_char
-			|| t == pointer_to___uniqtype__unsigned_char
-			)
-#else
-			(t ? (  t == &__uniqtype__signed_char$$8
-			|| t == &__uniqtype__unsigned_char$$8
-			) : t_sz == 1)
-#endif
-#endif
-	)
+	if (__libcrunch_bounds_invalid(*p_derivedfrom_bounds, derivedfrom))
 	{
 		/* In the out-of-line fetch-bounds path is the code for cache lookup, 
 		 * fake bounds handling and calling liballocs. 

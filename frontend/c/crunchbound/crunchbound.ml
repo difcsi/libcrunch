@@ -407,17 +407,42 @@ let isPointerTypeNeedingBounds t enclosingFile =
 let exprNeedsBounds expr enclosingFile =
     typeNeedsBounds (Cil.typeOf expr) enclosingFile
 
-(* EXPERIMENT: don't bother widening bounds on casts to char* *)
-let skipWideningTo targetTS =
-    match targetTS with TSPtr(concreteX, _) ->
+let isCharPointerTypesig ts =
+    match ts with TSPtr(concreteX, _) ->
         (concreteX = typeSig charType
       || concreteX = typeSig ucharType
       || concreteX = typeSig scharType)
       | _ -> false
 
+let rec isWithinWholeVariable ptrE =
+    let rec hasField offs = match offs with
+        NoOffset -> false
+      | Field(_, _) -> true
+      | Index(_, rest) -> hasField rest
+    in
+    match ptrE with
+        AddrOf(Var(vi), offs) | StartOf(Var(vi), offs) ->
+            not (hasField offs) && vi.vstorage <> Extern && not (isFunctionType vi.vtype)
+            && (isCompleteType vi.vtype || isVariableLengthArray vi.vtype)
+      | BinOp((PlusPI | IndexPI | MinusPI), subE, _, _) -> isWithinWholeVariable subE
+      | CastE(_, castT, subE) when isPointerType castT && isPointerType (Cil.typeOf subE) -> isWithinWholeVariable subE
+      | _ -> false
+
+let castInvalidatesBounds sourceE targetT enclosingFile =
+    let sourceT = Cil.typeOf sourceE in
+    let concreteTypesigWithArrays t = Cil.typeSigWithAttrs (fun _ -> []) (Cil.unrollType t) in
+    not !noObjectTypeInfo && not !skipSecondarySplit
+    && isPointerType sourceT && typeNeedsBounds sourceT enclosingFile
+    && isCharPointerTypesig (concreteTypesigWithArrays targetT)
+    && not (isCharPointerTypesig (concreteTypesigWithArrays sourceT))
+    && not (isPointerToVariableLengthArray sourceT && isCharPointerTypesig (getConcreteType (Cil.typeSig sourceT)))
+    && not (isStaticallyNullPtr sourceE)
+    && not (isWithinWholeVariable sourceE)
+
 let castNeedsFreshBounds sourceE targetT enclosingFile =
     let sourceT = Cil.typeOf sourceE in
     if (!noObjectTypeInfo && isPointerType sourceT) then false else
+    if castInvalidatesBounds sourceE targetT enclosingFile then true else
     let (sourceTS, targetTS) = (Cil.typeSig sourceT, Cil.typeSig targetT) in
     let sourceConcrete = getConcreteType (decayArrayToCompatiblePointer sourceTS) in
     let targetConcrete = getConcreteType (decayArrayToCompatiblePointer targetTS) in
@@ -457,7 +482,7 @@ let castNeedsFreshBounds sourceE targetT enclosingFile =
                 let targetPointeeT = match unrollType targetT with TPtr(x, _) -> x | _ -> failwith "impossible" in
                 sizeOf sourcePointeeT = sizeOf targetPointeeT )*)
         )
-        && (not (skipWideningTo targetConcrete))
+        && (not (isCharPointerTypesig targetConcrete))
         )
     )
 
@@ -1287,19 +1312,24 @@ let hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction help
           | lv -> failwith ("unexpected lval: " ^ (lvalToString lv))
     end
     in
-    let res = (exprTmpVar, 
-            (* We have just created local bounds for the temporary, so initialise them *)
-            (
+    let boundsUpdateInstrs =
                 (* We either copy the bounds, if they're local, 
                  * or we emit a make_bounds Call to initialise them,
                  * or we emit a make_invalid_bounds Call to dummy-initialise them.
                  * Note that we never emit an out-of-line fetch call;
                  * in a fully instrumented program we simply shouldn't need it, and
                  * in partially instrumented cases we're lazy about doing the fetch. *)
-                localBoundsUpdateInstrs (Var(exprTmpBoundsVar), NoOffset) ptrExp boundsDescrForAdjustedExpr 
+                (localBoundsUpdateInstrs (Var(exprTmpBoundsVar), NoOffset) ptrExp boundsDescrForAdjustedExpr 
                    helperFunctions 
-                   loc enclosingFile (pointeeUniqtypeGlobalPtr ptrExp enclosingFile uniqtypeGlobals)
-            )
+                   loc enclosingFile (pointeeUniqtypeGlobalPtr ptrExp enclosingFile uniqtypeGlobals))
+    in
+    let (instrsBeforeCheck, instrsAfterCheck) = match boundsDescrForAdjustedExpr with
+        BoundsLval(_) -> ([], boundsUpdateInstrs)
+      | _ -> (boundsUpdateInstrs, [])
+    in
+    let res = (exprTmpVar, 
+            (* We have just created local bounds for the temporary, so initialise them *)
+            instrsBeforeCheck
             @
             [
         (* Recall the form of a check for p = q + 1: 
@@ -1368,7 +1398,7 @@ let hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction help
           ; makeSizeOfPointeeType ptrExp
           ],
           loc, loc
-       )) ] else []) @ (if isBeingDerefed then
+       )) ] else []) @ instrsAfterCheck @ (if isBeingDerefed then
             let checkResultVar = Cil.makeTempVar ~name:"__cil_derefcheck_" enclosingFunction boolType in
               (checkResultVar.vattr <- [Attr("unused", [])];
               [Call(Some(Var(checkResultVar), NoOffset),
@@ -1465,7 +1495,8 @@ let hoistCast exprTmpVar enclosingFile enclosingFunction helperFunctions uniqtyp
              *)
             [
                 Set( (Var(exprTmpVar), NoOffset), castExp, loc, loc );
-                if pointeeIsIncomplete castExp enclosingFile then
+                if pointeeIsIncomplete castExp enclosingFile
+                    || castInvalidatesBounds castFromExp (Cil.typeOf castExp) enclosingFile then
                 Call( Some(Var(exprTmpBoundsVar), NoOffset),
                                (Lval(Var(helperFunctions.makeInvalidBounds.svar),NoOffset)),
                                [ (Lval(Var(exprTmpVar), NoOffset)) ],
@@ -3644,6 +3675,10 @@ class crunchBoundVisitor = fun enclosingFile ->
                     let assignTmpVarInstrs = 
                         (* begin queueInstr side-effect block *)
                         if castNeedsFreshBounds subex targetT enclosingFile
+                            && not (castInvalidatesBounds subex targetT enclosingFile
+                                && (match simplifiedE with
+                                    CastE(_, _, originalSubex) -> isWithinWholeVariable originalSubex
+                                  | _ -> false))
                         then 
                             begin
                             debug_print 1 ("Cast may change bounds: source `" ^ 
