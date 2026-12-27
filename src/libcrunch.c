@@ -854,10 +854,8 @@ static void cache_fake_bounds(const void *range_base, const void *range_limit, u
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t)
 {
-	/* We ensure in crunchbound.ml that ptr is never trapped.
-	 * It follows that it might be pointing one-past-the-end... FIXME: do we deal with that? */
 	const void *ptr = (const void *) ptrval;
-	if (!t) return;
+	if (!t || __libcrunch_is_trap_ptr(ptr)) return;
 	/* Never cache invalid bounds or max bounds. */
 	if (__libcrunch_bounds_invalid(ptr_bounds, ptr)) return;
 	if (__libcrunch_get_limit(ptr_bounds, ptr) == (void*) -1) return;
