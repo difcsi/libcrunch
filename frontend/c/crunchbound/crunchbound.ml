@@ -3768,6 +3768,32 @@ class crunchBoundVisitor = fun enclosingFile ->
     ) (* end ChangeDoChildrenPost *)
 end
 
+class castVolatileArgumentsVisitor = fun enclosingFile -> object(self)
+  inherit (crunchBoundBasicVisitor enclosingFile)
+
+  method vfunc (f: fundec) : fundec visitAction = 
+      if varIsOurs f.svar && f.svar.vname <> "__libcrunch_crunchbound_init" then SkipChildren else DoChildren
+
+  method vinst (i: instr) : instr list visitAction = 
+      let h = helperFunctions in
+      let isHelper vi = List.exists (fun helper -> helper.svar.vname = vi.vname) [
+          h.fetchBoundsInl; h.fetchBoundsOol; h.fetchBoundsFull; h.pushArgumentBoundsBaseLimit;
+          h.fetchAndPushArgumentBounds; h.peekArgumentBounds; h.peekAndShadowStoreArgumentBounds;
+          h.pushResultBoundsBaseLimit; h.fetchAndPushResultBounds; h.peekResultBounds; h.makeInvalidBounds;
+          h.fullCheckDerivePtr; h.detrap; h.storePointerNonLocal; h.storePointerNonLocalViaVoidptrptr; h.checkDeref ]
+      in
+      let pointsToVolatile e = match Cil.unrollType (Cil.typeOf e) with
+          TPtr(pt, _) -> Cil.hasAttribute "volatile" (Cil.typeAttrs pt)
+        | _ -> false
+      in
+      match i with
+          Call(out, (Lval(Var(fvi), NoOffset) as calledE), args, loc, eloc) when isHelper fvi && List.exists pointsToVolatile args ->
+              ChangeTo [Call(out, calledE, List.map (fun arg ->
+                  if pointsToVolatile arg then CastE(Explicit, voidConstPtrType, arg) else arg
+              ) args, loc, eloc)]
+        | _ -> SkipChildren
+end
+
 class checkStatementLabelVisitor = fun labelPrefix -> 
                                    fun checkFuns ->
                                 object(self)
@@ -4239,6 +4265,7 @@ let feature : Feature.t =
       in
       visitCilFileSameGlobals (createHelpersVisitor :> cilVisitor) fl;
       visitCilFileSameGlobals (new crunchBoundVisitor fl (createHelpersVisitor#getCreatedHelpers ())) fl;
+      visitCilFileSameGlobals (new castVolatileArgumentsVisitor fl) fl;
       if (not !skipSecondarySplit) then 
         let splitVisitor = new primarySecondarySplitVisitor fl in
         visitCilFileSameGlobals splitVisitor fl
