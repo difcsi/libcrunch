@@ -88,7 +88,8 @@ type helperFunctionsRecord = {
  mutable primarySecondaryDerefTransition : fundec;
  mutable checkDeref: fundec;
  mutable checkDerivePtrToContainer : fundec;
- mutable fetchBoundsAfterCast : fundec
+ mutable fetchBoundsAfterCast : fundec;
+ mutable fetchBoundsAfterArithmetic : fundec
 }
 
 let stringStartsWith s pref = 
@@ -1305,6 +1306,18 @@ let castsToContainer targetT sourceE =
       | BinOp(MinusPI, ptrE, _, _) -> isCharPointerTypesig (getConcreteType (Cil.typeSig (Cil.typeOf ptrE)))
       | _ -> false
 
+let rec castFromSamePointerType targetTS e = match e with
+    CastE(_, _, subE) when isPointerType (Cil.typeOf subE) && getConcreteType (Cil.typeSig (Cil.typeOf subE)) = targetTS -> true
+  | CastE(_, _, subE) -> castFromSamePointerType targetTS subE
+  | _ -> false
+
+let castsBackAfterArithmetic targetT sourceE = 
+    not !noObjectTypeInfo && isNonVoidPointerType targetT
+    && match uncastExpr sourceE with
+        BinOp((PlusPI | IndexPI | MinusPI | PlusA | MinusA), subE, _, _) ->
+            castFromSamePointerType (getConcreteType (Cil.typeSig targetT)) subE
+      | _ -> false
+
 let hoistAndCheckAdjustment ?isStepToContainer:(isStepToContainer=false) ~isBeingDerefed enclosingFile enclosingFunction helperFunctions uniqtypeGlobals ptrExp intExp checkEvenIfStaticallyZero localLvalToBoundsFun currentFuncAddressTakenLocalNames currentInst tempLoadExprs = 
     (* To avoid leaking bad pointers when writing to a shared location, 
      * we make the assignment to a temporary, then check the temporary,
@@ -1477,7 +1490,7 @@ let hoistAndCheckRowStep ~isBeingDerefed enclosingFile enclosingFunction helperF
     in
     (CastE(Explicit, typeOfRowPointer rowTypedPtrExp, Lval(Var(tempVar), NoOffset)), checkInstrs)
 
-let hoistCast exprTmpVar enclosingFile enclosingFunction helperFunctions uniqtypeGlobals castFromExp castExp castToTS localLvalToBoundsFun currentFuncAddressTakenLocalNames currentInst tempLoadExprs = 
+let hoistCast ~maybeRootExpr exprTmpVar enclosingFile enclosingFunction helperFunctions uniqtypeGlobals castFromExp castExp castToTS localLvalToBoundsFun currentFuncAddressTakenLocalNames currentInst tempLoadExprs = 
     let loc = instrLoc currentInst in
     (* Since exprTmpVar is a non-address-taken local pointer, we expect it to have 
      * local bounds. *)
@@ -1504,6 +1517,18 @@ let hoistCast exprTmpVar enclosingFile enclosingFunction helperFunctions uniqtyp
         "', CIL form `" ^ (expToCilString castExp) ^
         "' did not say MustFetch(UnknownOrigin)")
     in
+    let (rootBoundsLval, rootBoundsInstrs) = match maybeRootExpr with
+        None -> (None, [])
+      | Some(rootExpr) ->
+            let boundsDescr = boundsDescrForExpr rootExpr currentFuncAddressTakenLocalNames localLvalToBoundsFun !tempLoadExprs enclosingFile
+            in
+            let (boundsType, _, _, _) = findBoundsType enclosingFile.globals
+            in
+            let blv = ensureBoundsLocalLval rootExpr boundsDescr enclosingFunction boundsType
+            in
+            (Some(rootExpr, blv), localBoundsUpdateInstrs ~doFetchOol:false blv rootExpr boundsDescr helperFunctions loc
+                enclosingFile (pointeeUniqtypeGlobalPtr rootExpr enclosingFile uniqtypeGlobals))
+    in
     let res = (exprTmpVar, 
             (* We've just created local bounds for the temporary, so initialise them.
              * But do it after we assign to the temporary, so that we pick up
@@ -1513,6 +1538,7 @@ let hoistCast exprTmpVar enclosingFile enclosingFunction helperFunctions uniqtyp
              * and the Call(fetchBoundsFull)
              * so that the latter can profit from the cache state after a cast check.
              *)
+            rootBoundsInstrs @
             [
                 Set( (Var(exprTmpVar), NoOffset), castExp, loc, loc );
                 if pointeeIsIncomplete castExp enclosingFile then
@@ -1526,9 +1552,17 @@ let hoistCast exprTmpVar enclosingFile enclosingFunction helperFunctions uniqtyp
                 in
                 let pointeeUniqtype = pointeeUniqtypeGlobalPtr castExp enclosingFile uniqtypeGlobals
                 in
-                let fetchNow = if castInvalidatesBounds castFromExp (Cil.typeOf castExp) enclosingFile then zero else one
-                in
-                Call( Some(Var(exprTmpBoundsVar), NoOffset),
+                match rootBoundsLval with
+                    Some(rootExpr, blv) ->
+                        Call( Some(Var(exprTmpBoundsVar), NoOffset),
+                               (Lval(Var(helperFunctions.fetchBoundsAfterArithmetic.svar),NoOffset)),
+                               [ pointerToTmp; rootExpr; Lval(blv); pointeeUniqtype ],
+                               loc, loc
+                        )
+                  | None ->
+                        let fetchNow = if castInvalidatesBounds castFromExp (Cil.typeOf castExp) enclosingFile then zero else one
+                        in
+                        Call( Some(Var(exprTmpBoundsVar), NoOffset),
                                (Lval(Var(helperFunctions.fetchBoundsAfterCast.svar),NoOffset)),
                                [ pointerToTmp; fetchNow; pointeeUniqtype ],
                                loc, loc
@@ -1695,6 +1729,7 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
      checkDeref = emptyFunction "__check_deref";
      checkDerivePtrToContainer = emptyFunction "__check_derive_ptr_to_container";
      fetchBoundsAfterCast = emptyFunction "__fetch_bounds_after_cast";
+     fetchBoundsAfterArithmetic = emptyFunction "__fetch_bounds_after_arithmetic";
   }
   
   initializer
@@ -1963,6 +1998,15 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
                             enclosingFile "__fetch_bounds_after_cast" (TFun(boundsType, 
                             Some [ ("p_ptr", voidConstPtrPtrType, []);
                                    ("fetch_now", boolType, []);
+                                   ("t", uniqtypePtrType, [])
+                                 ], 
+                            false, []))
+    ;
+    helperFunctions.fetchBoundsAfterArithmetic <- findOrCreateExternalFunctionInFile
+                            enclosingFile "__fetch_bounds_after_arithmetic" (TFun(boundsType, 
+                            Some [ ("p_ptr", voidConstPtrPtrType, []);
+                                   ("root", voidConstPtrType, []);
+                                   ("root_bounds", boundsType, []);
                                    ("t", uniqtypePtrType, [])
                                  ], 
                             false, []))
@@ -2800,12 +2844,14 @@ class crunchBoundVisitor = fun enclosingFile ->
 
   val underAddrOf = ref false
   val stepsToContainer : exp list ref = ref []
+  val pathsToRoot : (exp * typsig * exp option ref) list ref = ref []
 
   method vvdec (v: varinfo) : varinfo visitAction = SkipChildren
 
   method vinst (outerI: instr) : instr list visitAction = begin
     currentInst := Some(outerI); (* used from vexpr *)
     stepsToContainer := [];
+    pathsToRoot := [];
     underAddrOf := false;
     (match outerI with
       VarDecl(v, _) ->
@@ -3594,12 +3640,28 @@ class crunchBoundVisitor = fun enclosingFile ->
             | SizeOfE(subE) -> SizeOf(Cil.typeOf subE)
             | _ -> initialSimplifiedE
           in
+          let maybePathToRoot = List.find_opt (fun (e, _, _) -> e == outerE) !pathsToRoot
+          in
           let isStepToContainer = List.memq outerE !stepsToContainer
+            || (maybePathToRoot <> None && not !skipSecondarySplit)
+          in
+          let foundRoot = ref None
           in
           let _ = match simplifiedE with
                 CastE(_, targetT, subE) ->
-                    if isStepToContainer || castsToContainer targetT subE
-                    then stepsToContainer := subE :: !stepsToContainer
+                    if List.memq outerE !stepsToContainer || castsToContainer targetT subE
+                    then stepsToContainer := subE :: !stepsToContainer;
+                    (match maybePathToRoot with
+                        Some(_, rootTS, root) ->
+                            if getConcreteType (Cil.typeSig (Cil.typeOf subE)) <> rootTS
+                            then pathsToRoot := (subE, rootTS, root) :: !pathsToRoot
+                      | None ->
+                            if castsBackAfterArithmetic targetT subE
+                            then pathsToRoot := (subE, getConcreteType (Cil.typeSig targetT), foundRoot) :: !pathsToRoot)
+              | BinOp((PlusPI | IndexPI | MinusPI | PlusA | MinusA), subE, _, _) ->
+                    (match maybePathToRoot with
+                        Some(_, rootTS, root) -> pathsToRoot := (subE, rootTS, root) :: !pathsToRoot
+                      | None -> ())
               | _ -> ()
           in
           let _ = match simplifiedE with
@@ -3676,6 +3738,10 @@ class crunchBoundVisitor = fun enclosingFile ->
                     CastE(Explicit, longType, targetSize),
                     (* ptrdiff_t *) longType)
           | CastE(kind, targetT, subex) (* <-- this is "e" *) -> (
+              let isCastOfRoot = match maybePathToRoot with
+                  Some(_, rootTS, root) when getConcreteType (Cil.typeSig (Cil.typeOf subex)) = rootTS -> root := Some(subex); true
+                | _ -> false
+              in
               let subexT = Cil.typeOf subex in 
               let subexTs = getConcreteType(Cil.typeSig(subexT)) in
               let targetTs = getConcreteType(Cil.typeSig(targetT)) in
@@ -3722,7 +3788,7 @@ class crunchBoundVisitor = fun enclosingFile ->
                         (* begin queueInstr side-effect block *)
                         if castNeedsFreshBounds subex targetT enclosingFile
                             && not (castInvalidatesBounds subex targetT enclosingFile
-                                && (match simplifiedE with
+                                && (isCastOfRoot || match simplifiedE with
                                     CastE(_, _, originalSubex) -> isWithinWholeVariable originalSubex
                                   | _ -> false))
                         then 
@@ -3732,7 +3798,7 @@ class crunchBoundVisitor = fun enclosingFile ->
                                 "', dest `" ^ 
                                 (typsigToString (decayArrayToCompatiblePointer targetTs)) ^ "'\n");
                             flush stderr;
-                            let _, checkInstrs = hoistCast exprTmpVar enclosingFile f
+                            let _, checkInstrs = hoistCast ~maybeRootExpr:!foundRoot exprTmpVar enclosingFile f
                                             helperFunctions uniqtypeGlobals 
                                             (* castFromExp *) subex (* no need to use detrap because target is a ptr here *)
                                             (* castExp *) e
@@ -3912,7 +3978,7 @@ class castPointerArgumentsVisitor = fun enclosingFile -> object(self)
           h.fetchBoundsInl; h.fetchBoundsOol; h.fetchBoundsFull; h.pushArgumentBoundsBaseLimit;
           h.fetchAndPushArgumentBounds; h.peekArgumentBounds; h.peekAndShadowStoreArgumentBounds;
           h.pushResultBoundsBaseLimit; h.fetchAndPushResultBounds; h.peekResultBounds; h.makeInvalidBounds;
-          h.fullCheckDerivePtr; h.checkDerivePtrToContainer; h.detrap; h.storePointerNonLocal; h.storePointerNonLocalViaVoidptrptr; h.checkDeref ]
+          h.fullCheckDerivePtr; h.checkDerivePtrToContainer; h.fetchBoundsAfterArithmetic; h.detrap; h.storePointerNonLocal; h.storePointerNonLocalViaVoidptrptr; h.checkDeref ]
       in
       let pointsToVolatile e = match Cil.unrollType (typeOfPtrExp e) with
           TPtr(pt, _) -> isVolatileOrArrayOfVolatile pt

@@ -1547,6 +1547,36 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	return fetch_now ? __fetch_bounds_full(*p_ptr, *p_ptr, (void **) 0, t) : __libcrunch_make_invalid_bounds(*p_ptr);
 }
 
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __fetch_bounds_after_arithmetic)(const void **p_ptr, const void *root, __libcrunch_bounds_t root_bounds, struct uniqtype *t);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __fetch_bounds_after_arithmetic)(const void **p_ptr, const void *root __attribute__((unused)), __libcrunch_bounds_t root_bounds __attribute__((unused)), struct uniqtype *t)
+{
+#if defined(LIBCRUNCH_USING_TRAP_PTRS) && defined(LIBCRUNCH_CHECK_DERIVE) && !defined(LIBCRUNCH_NO_POINTER_TYPE_INFO)
+	unsigned long addr = __libcrunch_detrap(*p_ptr);
+	if (unlikely(__libcrunch_ptr_trap_bits(root) == LIBCRUNCH_TRAP_INVALID))
+	{
+		*p_ptr = __libcrunch_trap((const void *) addr, LIBCRUNCH_TRAP_INVALID);
+	}
+	else if (root && __libcrunch_ptr_trap_bits(*p_ptr) != LIBCRUNCH_TRAP_INVALID)
+	{
+		if (unlikely(__libcrunch_bounds_invalid(root_bounds, root)
+				|| __libcrunch_detrap(root) - (unsigned long) __libcrunch_get_base(root_bounds, root)
+					> __libcrunch_get_size(root_bounds, root)))
+		{
+			root_bounds = __fetch_bounds_ool(root, root, t);
+		}
+		unsigned long base = (unsigned long) __libcrunch_get_base(root_bounds, root);
+		unsigned long size = __libcrunch_get_size(root_bounds, root);
+		if (addr - base <= size)
+		{
+			*p_ptr = addr - base < size ? (const void *) addr
+				: __libcrunch_trap((const void *) addr, LIBCRUNCH_TRAP_ONE_PAST);
+			return root_bounds;
+		}
+	}
+#endif
+	return __fetch_bounds_after_cast(p_ptr, 1, t);
+}
+
 /* HACK about volatile: see softbound-heap test case. */
 extern __thread unsigned long *volatile __bounds_sp; /* alias of shadow_sp */
 extern __thread unsigned long *volatile __shadow_sp;
