@@ -172,7 +172,7 @@ RERUN_TESTS_ON_CHANGE := $(sort $(LIBCRUNCH) $(shell find $(dir $(THIS_MAKEFILE)
 $(RERUN_TESTS_ON_CHANGE):
 	@echo "missing: $@" 1>&2; false
 
-NLINES := 30
+NLINES := 32
 
 # Some cases are expected to fail, i.e. generate libcrunch "check failed" stats.
 # Note that bounds errors never do this. HMM. Soon, type errors might not either.
