@@ -346,8 +346,8 @@ extern inline void
 	struct __libcrunch_memrange_cache_entry_s *new_c);
 extern inline void
 (__attribute__((always_inline,gnu_inline)) __libcrunch_trace_cache_eviction)
-	(struct __libcrunch_memrange_cache_entry_s *old,
-	struct __libcrunch_memrange_cache_entry_s *new_c)
+	(struct __libcrunch_memrange_cache_entry_s *old __attribute__((unused)),
+	struct __libcrunch_memrange_cache_entry_s *new_c __attribute__((unused)))
 {
 #ifdef LIBALLOCS_TRACE_CACHE_EVICTION
 	__libcrunch_trace_cache_eviction_ool(old, new_c);
@@ -363,7 +363,7 @@ extern inline void
 (__attribute__((always_inline,gnu_inline)) __libcrunch_cache_with_type)(
 	struct __libcrunch_memrange_cache *c,
 	const void *range_base, const void *range_limit, unsigned period,
-	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
+	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth __attribute__((unused)))
 {
 	unsigned pos = c->next_victim;
 	struct __libcrunch_memrange_cache_entry_s new_c = {
