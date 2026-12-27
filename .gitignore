@@ -12,6 +12,7 @@ frontend/cilpp/src/cilpp
 local-config.mk
 /Makefile
 config.mk
+/build
 *.i
 test/*/*+*
 *.i.allocs

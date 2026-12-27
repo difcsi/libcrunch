@@ -2,22 +2,26 @@ LIBALLOCS := @liballocs@
 LIBSYSTRAP := @libsystrap@
 LIBRUNT := @librunt@
 LIBDLBIND := @libdlbind@
+LIBMALLOCHOOKS := @libmallochooks@
+LIBALLOCSTOOL := @liballocstool@
 TOOLSUB := @toolsub@
 ELFTIN := @elftin@
-CIL_INSTALL := @cil_install@
+CIL_LIBDIR := @cil_libdir@
 
 # export anything needed during build of libcrunch-enabled executables
-export CIL_INSTALL
+export CIL_LIBDIR
 export TOOLSUB
 export ELFTIN
 export LIBALLOCS
 export LIBSYSTRAP
 export LIBRUNT
 export LIBDLBIND
+export LIBMALLOCHOOKS
+export LIBALLOCSTOOL
 
 XWRAP_LDPLUGIN := $(ELFTIN)/xwrap-ldplugin/xwrap-ldplugin.so
 export XWRAP_LDPLUGIN
 
 # Include paths for building libcrunch
-CPPFLAGS := -I@librunt@/include -I@libsystrap@/include -I@liballocs@/include
+CPPFLAGS := -I@librunt@/include -I@libsystrap@/include -I@liballocs@/include -I@libmallochooks@/include -I@liballocstool@/include
 export CPPFLAGS
