@@ -905,7 +905,7 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 			&__libcrunch_ool_cache, testptr);
 	// case 1: top-level match
 	if (hit &&
-		QUERY_SIZE_MATCHES_TOPLEVEL_RANGE(*hit, ptr, t_sz)
+		QUERY_SIZE_MATCHES_TOPLEVEL_RANGE(*hit, testptr, t_sz)
 	)
 	{
 		/* Is ptr actually a t? If not, we're in trouble!
@@ -916,23 +916,23 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	// case 2a: offset range match (singleton)
 	// means that obj points at a single instance of t
 	else if (hit &&
-		QUERY_SIZE_MATCHES_OFFSET_RANGE_SINGLETON(*hit, ptr, t_sz)
+		QUERY_SIZE_MATCHES_OFFSET_RANGE_SINGLETON(*hit, testptr, t_sz)
 	)
 	{
-		return __make_bounds((unsigned long) ptr, (unsigned long) ptr + t_sz);
+		return __make_bounds((unsigned long) testptr, (unsigned long) testptr + t_sz);
 	}
 	// case 2b: offset range match (array)
 	// means that obj points at/into an array, with the right modulus for that array
 	// so we want to return the bounds of the whole array
 	else if (hit &&
-		QUERY_SIZE_MATCHES_OFFSET_RANGE_ARRAY(*hit, ptr, t_sz)
+		QUERY_SIZE_MATCHES_OFFSET_RANGE_ARRAY(*hit, testptr, t_sz)
 	)
 	{
 		/* What are the array bounds? They're
 		 * range_base + (diff-rounded-down-to-range-period) + offset_to_t,
 		 * the same + size of array */
 		unsigned long base = (unsigned long) hit->range_base +
-				( /* round down */ hit->period * ((LIBCRUNCH_CACHE_DIFF(*hit, ptr)) / hit->period)) +
+				( /* round down */ hit->period * ((LIBCRUNCH_CACHE_DIFF(*hit, testptr)) / hit->period)) +
 				hit->offset_to_t;
 		return __make_bounds(base, base + UNIQTYPE_QD_SIZE(hit->t));
 	}
