@@ -1403,8 +1403,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
 
   val vlaTypeInstrs : (int, instr list) Hashtbl.t = Hashtbl.create 13
 
-  method vvdec (v: varinfo) : varinfo visitAction =
-    if v.vhasdeclinstruction then SkipChildren else DoChildren
+  method vvdec (v: varinfo) : varinfo visitAction = SkipChildren
 
   method vinst (outerI: instr) : instr list visitAction = begin
     currentInst := Some(outerI); (* used from vexpr *)

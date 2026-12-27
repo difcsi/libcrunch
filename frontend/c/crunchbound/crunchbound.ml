@@ -2681,8 +2681,9 @@ class crunchBoundVisitor = fun enclosingFile ->
   
   val vlaTypeInstrs : (int, instr list) Hashtbl.t = Hashtbl.create 13
 
-  method vvdec (v: varinfo) : varinfo visitAction =
-    if v.vhasdeclinstruction then SkipChildren else DoChildren
+  val underAddrOf = ref false
+
+  method vvdec (v: varinfo) : varinfo visitAction = SkipChildren
 
   method vinst (outerI: instr) : instr list visitAction = begin
     currentInst := Some(outerI); (* used from vexpr *)
@@ -3172,8 +3173,6 @@ class crunchBoundVisitor = fun enclosingFile ->
   ) (* end ChangeDoChildrenPost *)
   end
 
-  val underAddrOf = ref false
-    
   method vlval outerLv = 
         currentLval := Some(outerLv);
         let theFunc = match !currentFunc with
