@@ -941,17 +941,10 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 			&__libcrunch_fake_bounds_cache, testptr, /* t->pos_maxoff */ t_sz), hit != (void*)0)))
 	{
 		/* We hit a "fake" entry that we use to suppress repeated failures for
-		 * unknown allocations. Bump up the cached limit to that it includes
-		 * the derived pointer. 
+		 * unknown allocations. It says nothing about the memory next to it.
 		 * 
 		 * ALWAYS return max bounds! These will only propagate with the pointer we're
 		 * checking, so don't have a global effect (whereas the cache does). */
-		char *limit_from_derived = (char*) derived
-			 + (hit->t ? ((struct uniqtype *)(unsigned long) hit->t)->pos_maxoff : 1);
-		if (limit_from_derived > (char*) hit->range_limit)
-		{
-			hit->range_limit = limit_from_derived;
-		}
 		return __libcrunch_max_bounds(derived);
 	}
 	return __libcrunch_make_invalid_bounds(ptr);
@@ -1685,7 +1678,7 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __fetch_and_p
 #ifndef LIBCRUNCH_NO_BOUNDS_STACK
 	unsigned long *b = __alloc_bounds_stack_space(sizeof (__libcrunch_bounds_t));
 	//*b = __fetch_bounds_inl(ptr, loaded_from, t);
-	__libcrunch_bounds_t tmp = loaded_from ? __fetch_bounds_inl(ptr, loaded_from, t) : __fetch_bounds_ool_to_use(ptr, loaded_from, t);
+	__libcrunch_bounds_t tmp = loaded_from ? __fetch_bounds_inl(ptr, loaded_from, t) : __fetch_bounds_ool_to_use(ptr, ptr, t);
 	__builtin_memcpy(b, &tmp, sizeof (__libcrunch_bounds_t));
 #ifdef LIBCRUNCH_TRACE_BOUNDS_S
 	DECLARE_BOUNDS_TMPS
@@ -1862,7 +1855,7 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __fetch_and_p
 	{
 		unsigned long *b = __alloc_bounds_stack_space(sizeof (__libcrunch_bounds_t));
 		//*b = __fetch_bounds_inl(ptr, loaded_from, t);
-		__libcrunch_bounds_t tmp = loaded_from ? __fetch_bounds_inl(ptr, loaded_from, t) : __fetch_bounds_ool_to_use(ptr, loaded_from, t);
+		__libcrunch_bounds_t tmp = loaded_from ? __fetch_bounds_inl(ptr, loaded_from, t) : __fetch_bounds_ool_to_use(ptr, ptr, t);
 		__builtin_memcpy(b, &tmp, sizeof (__libcrunch_bounds_t));
 #ifdef LIBCRUNCH_TRACE_BOUNDS_STACK
 		DECLARE_BOUNDS_TMPS

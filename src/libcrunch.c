@@ -2628,16 +2628,12 @@ return_alloc_bounds:
 out:
 abort_returning_max_bounds: 
 	/* HACK: to avoid repeated slow-path queries for uninstrumented/unindexed 
-	 * allocations, we cache a range of bytes here. 
-	 * PROBLEM: if we currently need *bigger* bounds, we need some way to extend
-	 * them, since we won't hit this path again. Otherwise we'll get bounds errors.
-	 * Need to record that the bound are synthetic... use NULL alloc_base. */
-#define MIN(x, y) (((x) < (y)) ? (x) : (y))
-#define MAX(x, y) (((x) < (y)) ? (y) : (x))
-	cache_fake_bounds(
-		MIN((char*) obj, (char*) derived), 
-		MAX((char*) obj, (char*) derived) + (t ? t->pos_maxoff : 0),
-		/* period */ (t ? t->pos_maxoff : 1),
+	 * allocations, we cache the queried element here, and only that: memory next to it
+	 * may belong to an allocation we do know. */
+	if (a && a->is_cacheable && t->pos_maxoff > 0) cache_fake_bounds(
+		obj, 
+		(char*) obj + t->pos_maxoff,
+		/* period */ t->pos_maxoff,
 		0,
 		t,
 		0 /* depth */

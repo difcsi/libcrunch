@@ -1114,8 +1114,8 @@ let localBoundsUpdateInstrs ?doFetchOol:(doFetchOol=true) blv ptrE boundsDescr h
                    [
                        (*  const void *ptr *)
                        ptrE; 
-                       (* where did we load it from? *)
-                       CastE(Explicit, voidPtrPtrType, nullPtr);
+                       (* const void *derived_ptr *)
+                       ptrE;
                        (* what's the pointee type? *)
                        pointeeUniqtypeExpr
                    ],
@@ -1992,8 +1992,8 @@ let makeShadowBoundsInitializerCalls helperFunctions enclosingFunc initializerLo
                    [
                        (*  const void *ptr *)
                        initializationValExpr;
-                       (* where did we fetch this from? *)
-                       CastE(Explicit, voidPtrPtrType, nullPtr);
+                       (* const void *derived_ptr *)
+                       initializationValExpr;
                        (* pointee type *)
                        pointeeUniqtypeGlobalPtr initializationValExpr wholeFile uniqtypeGlobals
                    ],
