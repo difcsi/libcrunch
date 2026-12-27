@@ -27,8 +27,8 @@
 extern struct uniqtype *pointer_to___uniqtype__signed_char;
 extern struct uniqtype *pointer_to___uniqtype__unsigned_char;
 #else
-extern struct uniqtype __uniqtype__signed_char$8;
-extern struct uniqtype __uniqtype__unsigned_char$8;
+extern struct uniqtype __uniqtype__signed_char$$8 __attribute__((weak));
+extern struct uniqtype __uniqtype__unsigned_char$$8 __attribute__((weak));
 #endif
 
 // #define LIBCRUNCH_WORDSIZE_BOUNDS 1 /* HACK temporary */
@@ -1171,8 +1171,8 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 			|| t == pointer_to___uniqtype__unsigned_char
 			)
 #else
-			(  t == &__uniqtype__signed_char$8
-			|| t == &__uniqtype__unsigned_char$8
+			(  t == &__uniqtype__signed_char$$8
+			|| t == &__uniqtype__unsigned_char$$8
 			)
 #endif
 #endif
