@@ -57,7 +57,6 @@ int enumerate_operands(unsigned const char *ins, unsigned const char *end,
 		int */*p_fromreg1*/, int */*p_fromreg2*/, void */*arg*/),
 	void *arg
 	) __attribute__((weak));
-#pragma weak __uniqtype____EXISTS1___PTR__1
 void raw_exit(int) __attribute__((noreturn));
 /* argh: more from libsystrap, also stolen from libdwarfpp */
 enum dwarf_regs_x86_64
@@ -121,6 +120,7 @@ void __libcrunch_preload_init(void);
 static unsigned abstract_lvalue_types_count;
 static const char **abstract_lvalue_typenames;
 static struct uniqtype **abstract_lvalue_types;
+static struct uniqtype *generic_pointer_type;
 
 static _Bool verbose;
 
@@ -684,6 +684,7 @@ int __libcrunch_global_init(void)
 			if (u) abstract_lvalue_types[i] = (struct uniqtype *) u;
 		}
 	}
+	generic_pointer_type = dlsym(RTLD_DEFAULT, "__uniqtype____EXISTS1___PTR__1");
 
 	/* Load the suppression list from LIBCRUNCH_SUPPRESS. It's a space-separated
 	 * list of triples <test-type-pat, testing-function-pat, alloc-type-pat>
@@ -1747,8 +1748,7 @@ static _Bool is_generic_pointer_type(struct uniqtype *t)
 
 static _Bool is_abstract_pointer_type(struct uniqtype *t)
 {
-	return UNIQTYPE_IS_POINTER_TYPE(t)
-		&& LIBCRUNCH_MAKE_PRECISE_FN(t);
+	return t && t == generic_pointer_type;
 }
 
 int __loosely_like_a_internal(const void *obj, const void *arg)
@@ -2256,7 +2256,7 @@ int __can_hold_pointer_internal(const void *obj, const void *value)
 	/* First case: S is a pointer-to-abstract. */
 	if (/*is_abstract_pointer_type(type_of_pointer_being_stored_to)
 			&& */ UNIQTYPE_IS_ARRAY_TYPE(obj_alloc_uniqtype)
-			&& UNIQTYPE_ARRAY_ELEMENT_TYPE(obj_alloc_uniqtype) == &__uniqtype____EXISTS1___PTR__1
+			&& is_abstract_pointer_type(UNIQTYPE_ARRAY_ELEMENT_TYPE(obj_alloc_uniqtype))
 			&& args.out_seen_at_target_offset)
 	{
 		/* We can just specialize it and continue, right?
