@@ -86,7 +86,8 @@ type helperFunctionsRecord = {
  mutable storePointerNonLocalViaVoidptrptr : fundec;
  mutable primarySecondaryDeriveTransition : fundec;
  mutable primarySecondaryDerefTransition : fundec;
- mutable checkDeref: fundec
+ mutable checkDeref: fundec;
+ mutable checkDerivePtrToContainer : fundec
 }
 
 let stringStartsWith s pref = 
@@ -1286,7 +1287,24 @@ let createNoinlinePureHelper helpedFunction enclosingFile createdHelpers calling
                 f
 
 
-let hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction helperFunctions uniqtypeGlobals ptrExp intExp checkEvenIfStaticallyZero localLvalToBoundsFun currentFuncAddressTakenLocalNames currentInst tempLoadExprs = 
+let rec isSubtraction intExp = match constInt64ValueOfExpr intExp with
+    Some(n) -> n < Int64.zero
+  | None -> (match intExp with
+        UnOp(Neg, _, _) -> true
+      | CastE(_, _, subE) -> isSubtraction subE
+      | BinOp(PlusA, _, subE, _) -> isSubtraction subE
+      | _ -> false)
+
+let castsToContainer targetT sourceE = 
+    not !noObjectTypeInfo && not !skipSecondarySplit
+    && isNonVoidPointerType targetT && not (isCharPointerTypesig (getConcreteType (Cil.typeSig targetT)))
+    && match uncastExpr sourceE with
+        BinOp((PlusPI | IndexPI), ptrE, intE, _) ->
+            isCharPointerTypesig (getConcreteType (Cil.typeSig (Cil.typeOf ptrE))) && isSubtraction intE
+      | BinOp(MinusPI, ptrE, _, _) -> isCharPointerTypesig (getConcreteType (Cil.typeSig (Cil.typeOf ptrE)))
+      | _ -> false
+
+let hoistAndCheckAdjustment ?isStepToContainer:(isStepToContainer=false) ~isBeingDerefed enclosingFile enclosingFunction helperFunctions uniqtypeGlobals ptrExp intExp checkEvenIfStaticallyZero localLvalToBoundsFun currentFuncAddressTakenLocalNames currentInst tempLoadExprs = 
     (* To avoid leaking bad pointers when writing to a shared location, 
      * we make the assignment to a temporary, then check the temporary,
      * then copy from the temporary to the actual target. *)
@@ -1324,7 +1342,7 @@ let hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction help
                    loc enclosingFile (pointeeUniqtypeGlobalPtr ptrExp enclosingFile uniqtypeGlobals))
     in
     let (instrsBeforeCheck, instrsAfterCheck) = match boundsDescrForAdjustedExpr with
-        BoundsLval(_) -> ([], boundsUpdateInstrs)
+        BoundsLval(_) when not isStepToContainer -> ([], boundsUpdateInstrs)
       | _ -> (boundsUpdateInstrs, [])
     in
     let res = (exprTmpVar, 
@@ -1366,7 +1384,8 @@ let hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction help
       [let checkResultVar = Cil.makeTempVar ~name:"__cil_boundscheck_" enclosingFunction boolType in
       (checkResultVar.vattr <- [Attr("unused", [])];
       Call( (* Some((Var(exprTmpVar), NoOffset)) *) (* None *) Some(Var(checkResultVar), NoOffset), (* return value dest *)
-          (Lval(Var(helperFunctions.fullCheckDerivePtr.svar),NoOffset)),  (* lvalue of function to call *)
+          (Lval(Var((if isStepToContainer then helperFunctions.checkDerivePtrToContainer
+                     else helperFunctions.fullCheckDerivePtr).svar),NoOffset)),  (* lvalue of function to call *)
           [ 
             (* const void **p_derived *)
             CastE(Explicit, voidConstPtrPtrType, mkAddrOf (Var(exprTmpVar), NoOffset))
@@ -1376,7 +1395,7 @@ let hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction help
           ;
             (* __libcrunch_bounds_t *derivedfrom_bounds *)
             ( match boundsDescrForAdjustedExpr with
-                  BoundsLval(lv) -> mkAddrOf lv
+                  BoundsLval(lv) when not isStepToContainer -> mkAddrOf lv
                 | _ -> 
                       (* We just created a variable and stored some bounds to it
                        * (invalid if we're MustFetch, valid if we have the rvals).
@@ -1405,7 +1424,7 @@ let hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction help
                     (Lval(Var(helperFunctions.checkDeref.svar),NoOffset)),
                     [ Lval(Var(exprTmpVar), NoOffset)
                     ; match boundsDescrForAdjustedExpr with
-                            BoundsLval(lv) -> Lval(lv)
+                            BoundsLval(lv) when not isStepToContainer -> Lval(lv)
                           | _ -> 
                                 (Lval(Var(exprTmpBoundsVar), NoOffset))
                     ], loc, loc
@@ -1677,6 +1696,7 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
      primarySecondaryDeriveTransition = emptyFunction "__primary_secondary_derive_transition";
      primarySecondaryDerefTransition = emptyFunction "__primary_secondary_deref_transition";
      checkDeref = emptyFunction "__check_deref";
+     checkDerivePtrToContainer = emptyFunction "__check_derive_ptr_to_container";
   }
   
   initializer
@@ -1929,6 +1949,16 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
                             Some [ ("ptr", voidConstPtrType, []);
                                    ("bounds", boundsType, [])
                             ],
+                            false, []))
+    ;
+    helperFunctions.checkDerivePtrToContainer <- findOrCreateExternalFunctionInFile
+                            enclosingFile "__check_derive_ptr_to_container" (TFun(boolType, 
+                            Some [ ("p_derived", voidConstPtrPtrType, []);
+                                   ("derivedfrom", voidConstPtrType, []); 
+                                   ("derivedfrom_bounds", boundsPtrType, []); 
+                                   ("t", uniqtypePtrType, []); 
+                                   ("t_sz", ulongType, [])
+                                 ], 
                             false, []))
 
 
@@ -2763,11 +2793,13 @@ class crunchBoundVisitor = fun enclosingFile ->
   val vlaTypeInstrs : (int, instr list) Hashtbl.t = Hashtbl.create 13
 
   val underAddrOf = ref false
+  val stepsToContainer : exp list ref = ref []
 
   method vvdec (v: varinfo) : varinfo visitAction = SkipChildren
 
   method vinst (outerI: instr) : instr list visitAction = begin
     currentInst := Some(outerI); (* used from vexpr *)
+    stepsToContainer := [];
     underAddrOf := false;
     (match outerI with
       VarDecl(v, _) ->
@@ -3556,6 +3588,14 @@ class crunchBoundVisitor = fun enclosingFile ->
             | SizeOfE(subE) -> SizeOf(Cil.typeOf subE)
             | _ -> initialSimplifiedE
           in
+          let isStepToContainer = List.memq outerE !stepsToContainer
+          in
+          let _ = match simplifiedE with
+                CastE(_, targetT, subE) ->
+                    if isStepToContainer || castsToContainer targetT subE
+                    then stepsToContainer := subE :: !stepsToContainer
+              | _ -> ()
+          in
           let _ = match simplifiedE with
             AddrOf(lv) -> underAddrOf := true
               | StartOf(lv) -> underAddrOf := true (* necessary? *)
@@ -3828,7 +3868,7 @@ class crunchBoundVisitor = fun enclosingFile ->
                 else begin
                     debug_print 1 ("Not top-level, so rewrite to use temporary\n");
                     flush stderr;
-                    let tempVar, checkInstrs = hoistAndCheckAdjustment ~isBeingDerefed:false 
+                    let tempVar, checkInstrs = hoistAndCheckAdjustment ~isStepToContainer ~isBeingDerefed:false 
                                     enclosingFile f
                                     helperFunctions uniqtypeGlobals 
                                     (* ptrExp *) ptrExp
@@ -3866,7 +3906,7 @@ class castPointerArgumentsVisitor = fun enclosingFile -> object(self)
           h.fetchBoundsInl; h.fetchBoundsOol; h.fetchBoundsFull; h.pushArgumentBoundsBaseLimit;
           h.fetchAndPushArgumentBounds; h.peekArgumentBounds; h.peekAndShadowStoreArgumentBounds;
           h.pushResultBoundsBaseLimit; h.fetchAndPushResultBounds; h.peekResultBounds; h.makeInvalidBounds;
-          h.fullCheckDerivePtr; h.detrap; h.storePointerNonLocal; h.storePointerNonLocalViaVoidptrptr; h.checkDeref ]
+          h.fullCheckDerivePtr; h.checkDerivePtrToContainer; h.detrap; h.storePointerNonLocal; h.storePointerNonLocalViaVoidptrptr; h.checkDeref ]
       in
       let pointsToVolatile e = match Cil.unrollType (typeOfPtrExp e) with
           TPtr(pt, _) -> isVolatileOrArrayOfVolatile pt

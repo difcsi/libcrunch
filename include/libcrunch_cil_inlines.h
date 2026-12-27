@@ -1266,6 +1266,21 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,2,3)
 #endif
 }
 
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,2,3))) __check_derive_ptr_to_container)(const void **p_derived, const void *derivedfrom, __libcrunch_bounds_t *derivedfrom_bounds, struct uniqtype *t, unsigned long t_sz);
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,2,3))) __check_derive_ptr_to_container)(const void **p_derived, const void *derivedfrom, __libcrunch_bounds_t *derivedfrom_bounds, struct uniqtype *t, unsigned long t_sz)
+{
+#if !defined(LIBCRUNCH_NOOP_INLINES) && defined(LIBCRUNCH_CHECK_DERIVE)
+	if (__libcrunch_ptr_trap_bits(derivedfrom) != LIBCRUNCH_TRAP_INVALID
+			&& __libcrunch_detrap(*p_derived)
+				- (unsigned long) __libcrunch_get_base(*derivedfrom_bounds, derivedfrom)
+				>= __libcrunch_get_size(*derivedfrom_bounds, derivedfrom))
+	{
+		*derivedfrom_bounds = __libcrunch_make_invalid_bounds(derivedfrom);
+	}
+#endif
+	return __full_check_derive_ptr(p_derived, derivedfrom, derivedfrom_bounds, t, t_sz);
+}
+
 /* Shadow-space and bounds stack are already optional. To save noise, make sure 
  * noop-inlines also turns them off. */
 #ifdef LIBCRUNCH_NOOP_INLINES
