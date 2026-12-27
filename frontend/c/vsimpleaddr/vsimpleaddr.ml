@@ -105,8 +105,14 @@ class vsimpleaddrVisitor = object(self)
     thefunc := Some(fundec) ;
     DoChildren
     
+  method vvdec (v: varinfo) : varinfo visitAction =
+    if v.vhasdeclinstruction then SkipChildren else DoChildren
+
   method vinst inst = (* we must record the current context *)
     theinst := Some(inst) ;
+    (match inst with
+      VarDecl(v, _) -> v.vtype <- visitCilType (self :> cilVisitor) v.vtype
+    | _ -> ());
     DoChildren
     
   method vlval outerLv = ChangeDoChildrenPost(outerLv, fun (host, off) -> 
@@ -139,7 +145,7 @@ class vsimpleaddrVisitor = object(self)
                 BinOp(PlusPI, ptrExp, intExp, tempType)
               in 
               self#queueInstr [
-                (Set((Var(newTemp), NoOffset), tempExpr, !currentLoc))
+                (Set((Var(newTemp), NoOffset), tempExpr, !currentLoc, !currentLoc))
               ];
               (* if we started with x[i].rest, we now have &x + i in our temp, and 
                * we need to rewrite the whole lvalue as *(&x + i).rest. *)
@@ -174,7 +180,7 @@ class vsimpleaddrVisitor = object(self)
                 else
                     match !theinst with
                     None -> failwith "expression without instruction"
-                  | Some(Set((Var(_), NoOffset), assignedE, _)) when (assignedE == e) -> begin
+                  | Some(Set((Var(_), NoOffset), assignedE, _, _)) when (assignedE == e) -> begin
                         output_string stderr ("Leaving expression alone because it's the top-level rhs in an assignment: " ^ (expToString e) ^ "\n");
                         e
                     end
@@ -185,7 +191,7 @@ class vsimpleaddrVisitor = object(self)
                             (* queue the assignment to the temporary *)
                             output_string stderr ("New temporary takes expression " ^ (expToString e) ^ "\n");
                             self#queueInstr [
-                                (Set((Var(new_vi),NoOffset),e,!currentLoc))
+                                (Set((Var(new_vi),NoOffset),e,!currentLoc,!currentLoc))
                             ];
                             Lval(Var(new_vi), NoOffset)
                         end
