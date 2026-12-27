@@ -121,6 +121,11 @@ static unsigned abstract_lvalue_types_count;
 static const char **abstract_lvalue_typenames;
 static struct uniqtype **abstract_lvalue_types;
 static struct uniqtype *generic_pointer_type;
+static struct uniqtype *get_generic_pointer_type(void)
+{
+	if (!generic_pointer_type) generic_pointer_type = dlsym(RTLD_DEFAULT, "__uniqtype____EXISTS1___PTR__1");
+	return generic_pointer_type;
+}
 
 static _Bool verbose;
 
@@ -684,7 +689,7 @@ int __libcrunch_global_init(void)
 			if (u) abstract_lvalue_types[i] = (struct uniqtype *) u;
 		}
 	}
-	generic_pointer_type = dlsym(RTLD_DEFAULT, "__uniqtype____EXISTS1___PTR__1");
+	get_generic_pointer_type();
 
 	/* Load the suppression list from LIBCRUNCH_SUPPRESS. It's a space-separated
 	 * list of triples <test-type-pat, testing-function-pat, alloc-type-pat>
@@ -1748,7 +1753,7 @@ static _Bool is_generic_pointer_type(struct uniqtype *t)
 
 static _Bool is_abstract_pointer_type(struct uniqtype *t)
 {
-	return t && t == generic_pointer_type;
+	return t && UNIQTYPE_IS_POINTER_TYPE(t) && t == get_generic_pointer_type();
 }
 
 int __loosely_like_a_internal(const void *obj, const void *arg)
