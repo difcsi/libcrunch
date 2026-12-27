@@ -100,6 +100,8 @@ let varIsOurs vi = stringStartsWith vi.vname "__liballocs_"
               || stringEndsWith vi.vdecl.file "libcrunch_cache.h"
               || stringEndsWith vi.vdecl.file "malloc-meta.h"
 
+let isBuiltin vi = Hashtbl.mem Cil.builtinFunctions vi.vname || stringStartsWith vi.vname "__builtin_"
+
 let instrLoc (maybeInst : Cil.instr option) =
    match maybeInst with 
    Some(i) -> Cil.get_instrLoc i
@@ -2799,12 +2801,16 @@ class crunchBoundVisitor = fun enclosingFile ->
                             ) (containedPointerExprsForExpr (Lval(destLv))))
                       | _ -> [])
                   else
-                    let passesBounds = List.fold_left (fun acc -> fun argExpr -> 
+                    let calleeIsBuiltin = match calledE with
+                        Lval(Var(fvi), NoOffset) -> isBuiltin fvi
+                      | _ -> false
+                    in
+                    let passesBounds = not calleeIsBuiltin && List.fold_left (fun acc -> fun argExpr -> 
                         acc || (* isNonVoidPointerType (Cil.typeOf argExpr) *)
                                    not (list_empty (containedPointerExprsForExpr argExpr))
                     ) false es
                     in      
-                    let returnsBounds = match olv with Some(lv) -> 
+                    let returnsBounds = not calleeIsBuiltin && match olv with Some(lv) -> 
                         (* isNonVoidPointerType (Cil.typeOf (Lval(lv))) *)
                         not (list_empty (containedPointerExprsForExpr (Lval(lv))))
                       | None -> false
@@ -3000,6 +3006,7 @@ class crunchBoundVisitor = fun enclosingFile ->
                                             Some(vi) ->
                                                 BinOp(Ne, Lval(Mem(Lval(Var(vi), NoOffset)), NoOffset),
                                                     CastE(Explicit, ulongType, mkAddrOf calleeLval), boolType)
+                                          | None when calleeIsBuiltin -> zero
                                           | None -> failwith "error: no saved bounds stack pointer for cookie"
                                         )
                                           ;
