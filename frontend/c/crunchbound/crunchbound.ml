@@ -1290,11 +1290,11 @@ let createNoinlinePureHelper helpedFunction enclosingFile createdHelpers calling
 
 
 let rec isSubtraction intExp = match constInt64ValueOfExpr intExp with
-    Some(n) -> n < Int64.zero
+    Some(n) -> n <= Int64.zero
   | None -> (match intExp with
         UnOp(Neg, _, _) -> true
       | CastE(_, _, subE) -> isSubtraction subE
-      | BinOp(PlusA, _, subE, _) -> isSubtraction subE
+      | BinOp(PlusA, subE1, subE2, _) -> isSubtraction subE1 && isSubtraction subE2
       | _ -> false)
 
 let castsToContainer targetT sourceE = 
