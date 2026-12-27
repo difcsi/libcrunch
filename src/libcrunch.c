@@ -2948,6 +2948,9 @@ void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const
 		else cached_target_alloc_type = deepest;
 	}
 
+	if (cached_target_alloc_type
+		&& UNIQTYPE_POINTEE_TYPE(cached_target_alloc_type) == pointer_to___uniqtype__void
+		&& __libcrunch_bounds_invalid(val_bounds, srcval)) cached_target_alloc_type = NULL;
 	if (cached_target_alloc_type)
 	{
 		assert(UNIQTYPE_IS_POINTER_TYPE(cached_target_alloc_type));
