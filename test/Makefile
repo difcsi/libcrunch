@@ -11,7 +11,7 @@ UNIQTYPES_BASE ?= /usr/lib/allocsites
 ALLOCSITES_BASE ?= /usr/lib/allocsites
 srcroot := $(realpath $(dir $(THIS_MAKEFILE))/..)
 -include $(srcroot)/config.mk
-LIBALLOCS ?= $(realpath $(srcroot)/../liballocs)
+LIBALLOCS ?= $(srcroot)/contrib/liballocs
 LIBALLOCS_BASE ?= $(LIBALLOCS)
 # FIXME: eliminate the _BASE
 #$(info LIBALLOCS is $(LIBALLOCS))
@@ -20,6 +20,8 @@ export UNIQTYPES_BASE
 export ALLOCSITES_BASE
 export LIBALLOCS
 export LIBALLOCS_BASE
+export META_BASE ?= $(srcroot)/build/meta
+$(shell mkdir -p "$(META_BASE)")
 
 export LIBCRUNCH := $(realpath $(dir $(THIS_MAKEFILE))/..)
 export LIBCRUNCH_BASE := $(LIBCRUNCH)
@@ -60,11 +62,11 @@ frontends = c #cilpp #clang #c++
 configs = default b Sb tb x # Pb mb Mb tb Tb sb
 ifeq ($(FRONTEND)$(CONFIG),)
 checkalltests:
-	@for f in $(frontends); do \
+	@ret=0; for f in $(frontends); do \
 		for c in $(configs); do \
-			$(MAKE) --no-print-directory FRONTEND=$$f CONFIG=$$c checkalltests || break 2; \
+			$(MAKE) --no-print-directory FRONTEND=$$f CONFIG=$$c checkalltests || ret=1; \
 		done; \
-	done
+	done; exit $$ret
 else
 FRONTEND ?= c
 CONFIG ?= default
