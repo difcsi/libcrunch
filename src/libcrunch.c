@@ -3073,13 +3073,8 @@ void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const
 		else // static_guessed_srcval_pointee_type &&
 			// UNIQTYPE_POINTEE_TYPE(cached_target_alloc_type) != static_guessed_srcval_pointee_type
 		{
-			/* That's a pity. Report it.
-			 * FIXME: what about what the cache says about the pointee value */
-			warnx("void** bounds store: disagreed about types: cache says %s (toplevel: %s) but static guess is %s",
-				NAME_FOR_UNIQTYPE(UNIQTYPE_POINTEE_TYPE(cached_target_alloc_type)),
-				NAME_FOR_UNIQTYPE(toplevel_cached_target_alloc_type),
-				NAME_FOR_UNIQTYPE(static_guessed_srcval_pointee_type));
-			abort();
+			__shadow_store_bounds_for((void**) dest, __libcrunch_make_invalid_bounds(srcval),
+				(void*)0);
 		}
 	}
 	else
