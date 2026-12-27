@@ -14,10 +14,6 @@ LIBDLBIND ?= $(realpath $(SRCROOT)/../libdlbind)
 default: libcrunch_preload.so libcrunch_preload.a libcrunch_stubs.so libcrunch_stubs.o \
     libcrunch_wrappers.o
 
-# for old-style cache behaviour, uncomment this
-# (and make sure the same is done elsewhere... HMM FIXME figure this out better)
-#CFLAGS +=  -DLIBALLOCS_CACHE_LINEAR  -DLIBALLOCS_CACHE_REPLACE_FIFO -DLIBALLOCS_MEMRANGE_CACHE_MAX_SIZE=4
-
 #CFLAGS += -DLIBCRUNCH_WORDSIZE_BOUNDS 
 # -DLIBCRUNCH_NO_SECONDARY_DERIVE_PATH
 bounds_flags += $(shell cat $(SRCROOT)/frontend/c/lib/bounds-abi | \
@@ -144,6 +140,7 @@ RUNT_LDFLAGS := -Wl,--wrap,__runt_files_notify_load \
 # ... though with a behaviour that makes no sense: librunt still calls itself rather
 # than its wrapper __static_file_allocator notify_load.
 libcrunch_preload.so: LDFLAGS += $(RUNT_LDFLAGS) -Wl,-O0
+libcrunch_preload.so: LDFLAGS += -Wl,--wrap,__liballocs_uncache_all
 libcrunch_preload.so: LDLIBS +=  -Wl,--whole-archive $(LIBRUNT)/lib/librunt_preload.a -Wl,--no-whole-archive
 # dependency for make
 libcrunch_preload.so: $(LIBRUNT)/lib/librunt_preload.a
@@ -171,14 +168,14 @@ libcrunch_stubs.so: LDFLAGS += -Wl,--defsym,__wrap___runt_files_notify_load=__ru
 libcrunch_preload.so libcrunch_stubs.so: LDFLAGS += -L$(LIBDLBIND)/lib
 libcrunch_preload.so: LDFLAGS += $(LIBALLOCS)/lib/liballocs_preload.a
 libcrunch_preload.so libcrunch_stubs.so: LDLIBS += $(LIBUNWIND_LDLIBS) -ldlbind -ldl
-libcrunch_preload.so: libcrunch.o $(LIBALLOCS)/lib/liballocs_preload.a $(LIBDLBIND)/lib/libdlbind.a $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBSYSTRAP)/lib/libsystrap.a
+libcrunch_preload.so: libcrunch.o cache.o $(LIBALLOCS)/lib/liballocs_preload.a $(LIBDLBIND)/lib/libdlbind.a $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBSYSTRAP)/lib/libsystrap.a
 	$(CC) $(CFLAGS) -shared -o "$@" $(filter-out dlmalloc.a,$(filter-out %librunt_preload.a,$(filter-out %libdlbind.a,$(filter-out %allocs_preload.a,$+)))) \
 $(LDFLAGS) \
 -Wl,--no-whole-archive -Wl,-Bdynamic \
 $(LDLIBS)
 #-Wl,--wrap,__liballocs_nudge_mmap \
 
-libcrunch_preload.a: libcrunch.o $(LIBALLOCS)/lib/liballocs_preload.a
+libcrunch_preload.a: libcrunch.o cache.o $(LIBALLOCS)/lib/liballocs_preload.a
 	$(AR) r "$@" $+
 
 libdumpsmaps.so: libdumpsmaps.o

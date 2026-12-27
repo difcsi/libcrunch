@@ -234,17 +234,6 @@ unsigned long __libcrunch_ptr_derivations;
 unsigned long __libcrunch_ptr_derefs;
 unsigned long __libcrunch_ptr_stores;
 
-/* We maintain a *separate* cache of "fake bounds" that remember ranges 
- * over which we've let arithmetic go ahead because we had no type info
- * for the allocation. Without this, many programs will repeatedly report
- * failures getting bounds. We keep it separate to avoid interference with
- * the main cache. */
-// FIXME: this should be thread-local but my gdb can't grok that
-struct __liballocs_memrange_cache /* __thread */ __libcrunch_fake_bounds_cache = {
-	.max_pos = 1 + LIBALLOCS_MEMRANGE_CACHE_MAX_SIZE,
-	.next_victim = 1
-};
-
 static void report_repeat_failure_summary(void);
 static unsigned long repeat_summarisation_count;
 struct addrlist distinct_failure_sites;
@@ -826,20 +815,20 @@ static void report_failure(const void *site,
 static void cache_bounds(const void *range_base, const void *range_limit, unsigned period,
 	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
-	__liballocs_cache_with_type(&__liballocs_ool_cache,
+	__libcrunch_cache_with_type(&__libcrunch_ool_cache,
 		range_base, range_limit, period, offset_to_t, t, depth);
 }
 static void cache_is_a(const void *range_base, const void *range_limit, unsigned period,
 	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
-	__liballocs_cache_with_type(&__liballocs_ool_cache,
+	__libcrunch_cache_with_type(&__libcrunch_ool_cache,
 		range_base, range_limit, period, offset_to_t, t, depth);
 }
 static void cache_fake_bounds(const void *range_base, const void *range_limit, unsigned period,
 	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
 	debug_println(1, "Creating fake bounds %p-%p", range_base, range_limit);
-	__liballocs_cache_with_type(&__libcrunch_fake_bounds_cache,
+	__libcrunch_cache_with_type(&__libcrunch_fake_bounds_cache,
 		range_base, range_limit, period,
 		0, t, depth);
 }
@@ -961,18 +950,6 @@ static inline unsigned chain_cache_toplevel(
 		struct uniqtype *array_element_type = UNIQTYPE_ARRAY_ELEMENT_TYPE(cur_u);
 		uintptr_t array_base = cur_u_addr;
 		uintptr_t array_end = cur_u_addr + cur_u->pos_maxoff;
-		/* If our test-type instance was not found at offset zero,
-		 * or if our array period does not equal the test type size,
-		 * we record a containment fact in the uniqtype itself. */
-		if (0 != (initial_u_addr - cur_u_addr) % array_element_type->pos_maxoff
-			|| nocache_args->test_type->pos_maxoff != array_element_type->pos_maxoff)
-		{
-			// cache a containment fact
-			array_element_type->cache_word = (struct alloc_addr_info) {
-				.addr = (unsigned long) nocache_args->test_type,
-				.bits = (initial_u_addr - cur_u_addr) % array_element_type->pos_maxoff
-			};
-		}
 		cache_is_a((char*) array_base,
 			/* range_limit */ (char*) array_end,
 			/* period */ array_element_type->pos_maxoff,
@@ -983,14 +960,6 @@ static inline unsigned chain_cache_toplevel(
 		return 1;
 	}
 	// didn't find an array; or we may be a top-level object. Just cache that object
-	if (0 != initial_u_addr - cur_u_addr)
-	{
-		// cache a containment fact
-		cur_u->cache_word = (struct alloc_addr_info) {
-			.addr = (unsigned long) nocache_args->test_type,
-			.bits = (initial_u_addr - cur_u_addr)
-		};
-	}
 	cache_is_a(/* range_base */ (char*) cur_u_addr,
 		/* range_limit */ (char*) cur_u + cur_u->pos_maxoff,
 		/* period */ nocache_args->test_type->pos_maxoff,
@@ -2947,7 +2916,7 @@ void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const
 	__libcrunch_bounds_t dest_alloc_ptrwise_bounds = __peek_argument_bounds(
 		/* really */ 1, /* offset */ 0, /* val */ srcval, "fake peek in " __FILE__);
 
-	struct uniqtype *toplevel_cached_target_alloc_type = __liballocs_get_cached_object_type(dest);
+	struct uniqtype *toplevel_cached_target_alloc_type = __libcrunch_get_cached_object_type(dest);
 	struct uniqtype *cached_target_alloc_type = toplevel_cached_target_alloc_type;
 	if (cached_target_alloc_type)
 	{
@@ -2971,7 +2940,7 @@ void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const
 		{
 			/* Okay, try the cache for that too. We don't officially need the type
 			 * of the srcval, but for now I'm more comfortable if we check it agrees. */
-			static_guessed_srcval_pointee_type = __liballocs_get_cached_object_type(srcval);
+			static_guessed_srcval_pointee_type = __libcrunch_get_cached_object_type(srcval);
 		}
 		if (!static_guessed_srcval_pointee_type
 			/* If it really is a void* object, we can go ahead  */
@@ -3019,24 +2988,24 @@ extern __thread unsigned long *volatile __bounds_sp __attribute__((weak,alias("_
 
 /* Provide out-of-line versions of all the (useful) inlines in libcrunch_cil_inlines.h. */
 
-void __libcrunch_ool_check_cache_sanity(struct __liballocs_memrange_cache *cache)
+void __libcrunch_ool_check_cache_sanity(struct __libcrunch_memrange_cache *cache)
 {
-	__liballocs_check_cache_sanity(cache);
+	__libcrunch_check_cache_sanity(cache);
 }
 
-struct __liballocs_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_type(struct __liballocs_memrange_cache *cache, const void *obj, struct uniqtype *t)
+struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_type(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t)
 {
-	return __liballocs_memrange_cache_lookup_with_type(cache, obj, t);
+	return __libcrunch_memrange_cache_lookup_with_type(cache, obj, t);
 }
 
-struct __liballocs_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_size(struct __liballocs_memrange_cache *cache, const void *obj, struct uniqtype *t, unsigned sz)
+struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_size(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t, unsigned sz)
 {
-	return __liballocs_memrange_cache_lookup_with_size(cache, obj, sz);
+	return __libcrunch_memrange_cache_lookup_with_size(cache, obj, sz);
 }
 
 struct uniqtype * __libcrunch_ool_get_cached_object_type(const void *addr)
 {
-	return __liballocs_get_cached_object_type(addr);
+	return __libcrunch_get_cached_object_type(addr);
 }
 
 void *__libcrunch_ool_trap(const void *ptr, unsigned short tag)

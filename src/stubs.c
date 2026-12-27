@@ -7,7 +7,8 @@
 _Bool __libcrunch_is_initialized = 1;
 extern _Bool our_init_flag __attribute__((visibility("hidden"),alias("__libcrunch_is_initialized")));
 
-struct __liballocs_memrange_cache __libcrunch_fake_bounds_cache; // all zeroes
+struct __libcrunch_memrange_cache __libcrunch_ool_cache; // all zeroes
+struct __libcrunch_memrange_cache __libcrunch_fake_bounds_cache; // all zeroes
 
 int __libcrunch_debug_level __attribute__((weak));
 

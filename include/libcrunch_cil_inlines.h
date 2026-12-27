@@ -2,6 +2,8 @@
 #define LIBCRUNCH_CIL_INLINES_H_
 
 #include "liballocs_cil_inlines.h"
+#include "uniqtype-defs.h"
+#include "libcrunch_cache.h"
 
 #ifndef unlikely
 #define __libcrunch_defined_unlikely
@@ -154,7 +156,7 @@ extern unsigned long __libcrunch_ptr_derivations __attribute__((weak));
 extern unsigned long __libcrunch_ptr_derefs __attribute__((weak));
 extern unsigned long __libcrunch_ptr_stores __attribute__((weak));
 
-extern struct __liballocs_memrange_cache /* __thread */ __libcrunch_fake_bounds_cache;
+extern struct __libcrunch_memrange_cache /* __thread */ __libcrunch_fake_bounds_cache;
 
 #ifndef LIBCRUNCH_TRAP_TAG_SHIFT
 #define LIBCRUNCH_TRAP_TAG_SHIFT 49 /* FIXME: good for x86-64, less good for others */
@@ -351,8 +353,8 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __is_aU )(cons
 	// now we're really started 
 	__libcrunch_begun++; 
 
-	struct __liballocs_memrange_cache_entry_s *hit = __liballocs_memrange_cache_lookup_with_type(
-		&__liballocs_ool_cache,
+	struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_type(
+		&__libcrunch_ool_cache,
 		obj, (struct uniqtype*) uniqtype);
 	if (hit)
 	{
@@ -577,8 +579,8 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __can_hold_poi
 	__libcrunch_begun++;
 	/* First we look in the cache for any pointer-sized object
 	 * at the target site. Then if it's a pointer... */
-	struct __liballocs_memrange_cache_entry_s *hit = __liballocs_memrange_cache_lookup_with_size(
-		&__liballocs_ool_cache,
+	struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_size(
+		&__libcrunch_ool_cache,
 		target, sizeof (void*));
 	if (hit)
 	{
@@ -589,8 +591,8 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __can_hold_poi
 		// (for clients that can't afford to include uniqtype-defs.h)
 		if (UNIQTYPE_QD_KIND(hit->t) == 8 /* pointer */)
 		{
-			struct __liballocs_memrange_cache_entry_s *hit2 = __liballocs_memrange_cache_lookup_with_type(
-				&__liballocs_ool_cache,
+			struct __libcrunch_memrange_cache_entry_s *hit2 = __libcrunch_memrange_cache_lookup_with_type(
+				&__libcrunch_ool_cache,
 				value, UNIQTYPE_QD_RELATED0_T(hit->t));
 			if (hit2)
 			{
@@ -893,15 +895,6 @@ extern inline void ( __attribute__((always_inline,gnu_inline)) __prefill_cache_h
 	__ensure_bounds_in_cache(ptr, ptr_bounds, t);
 }
 
-/* HACK: pasted from uniqtype-defs.h */
-#ifndef UNIQTYPE_DECLS
-struct alloc_addr_info
-{
-	unsigned long addr:47;
-	unsigned flag:1;
-	unsigned bits:16;
-};
-#endif
 extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t, unsigned long t_sz);
 extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t, unsigned long t_sz)
 {
@@ -914,9 +907,9 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	const void *derived = (const void *) __libcrunch_detrap(derived_ptr_maybetrapped);
 	
 	/* If we hit the is-a cache, we can return an answer inline. There are several
-	 * different ways this can pan out. See the cases listed in liballocs_cil_inlines.h */
-	struct __liballocs_memrange_cache_entry_s *hit = __liballocs_memrange_cache_lookup_range(
-			&__liballocs_ool_cache, testptr);
+	 * different ways this can pan out. See the cases listed in libcrunch_cache.h */
+	struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_range(
+			&__libcrunch_ool_cache, testptr);
 	// case 1: top-level match
 	if (hit &&
 		QUERY_SIZE_MATCHES_TOPLEVEL_RANGE(*hit, ptr, t_sz)
@@ -950,29 +943,8 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 				hit->offset_to_t;
 		return __make_bounds(base, base + UNIQTYPE_QD_SIZE(hit->t));
 	}
-	// case 3a: contained range match (in uniqtype), singleton
-	else if (hit &&
-		QUERY_SIZE_MATCHES_CACHED_CONTAINED_RANGE_SINGLETON(*hit, ptr, t_sz)
-	)
-	{
-		return __make_bounds((unsigned long) ptr, (unsigned long) ptr + t_sz);
-	}
-	// case 3b: contained range match (in uniqtype), array
-	else if (hit &&
-		QUERY_SIZE_MATCHES_CACHED_CONTAINED_RANGE_ARRAY(*hit, ptr, t_sz)
-	)
-	{
-		/* What are the array bounds? They're
-		 * range_base + (diff-rounded-down-to-period) + offset_to_t,
-		 * the same + size of array */
-		unsigned long base = (unsigned long) hit->range_base +
-				( /* round down */ hit->period * ((DIFF(*hit, ptr)) / hit->period)) +
-				hit->offset_to_t +
-				UNIQTYPE_QD_CACHE_WORD(ENTRY_TYPE(*hit)).bits;
-		return __make_bounds(base, base + UNIQTYPE_QD_SIZE(UNIQTYPE_QD_CACHE_WORD(ENTRY_TYPE(*hit)).addr));
-	}
 
-	if (unlikely((hit = __liballocs_memrange_cache_lookup_with_size(
+	if (unlikely((hit = __libcrunch_memrange_cache_lookup_with_size(
 			&__libcrunch_fake_bounds_cache, testptr, /* t->pos_maxoff */ t_sz), hit != (void*)0)))
 	{
 		/* We hit a "fake" entry that we use to suppress repeated failures for

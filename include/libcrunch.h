@@ -2,6 +2,9 @@
 #define LIBCRUNCH_H_
 
 #include "liballocs.h"
+#include "uniqtype-defs.h"
+#include "libcrunch_subobjects.h"
+#include "libcrunch_cache.h"
 
 #if !defined(NO_PURE) && !defined(PURE)
 #define PURE __attribute__((pure))
