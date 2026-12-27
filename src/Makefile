@@ -29,12 +29,14 @@ libcrunch_preload.so: LDFLAGS += -Wl,--defsym,__libcrunch_bounds_abi_md5sum=0x$(
 # some of the CIL inline code cares about whether we're in the runtime...
 # in the runtime it's not OK to emit references to uniqtypes, for uniquifying reasons
 CFLAGS += -DIN_LIBCRUNCH
+libcrunch.o: CFLAGS += -DIN_LIBRUNT_DSO
 
-CFLAGS += -I$(LIBALLOCS)/include -I$(LIBALLOCS)/src -I$(LIBSYSTRAP)/include -I$(LIBRUNT)/include -I$(LIBDLBIND)/include -I$(LIBALLOCS)/contrib/liballocstool/include
+CFLAGS += -I$(LIBALLOCS)/include -I$(LIBALLOCS)/src -I$(LIBSYSTRAP)/include -I$(LIBRUNT)/include -I$(LIBDLBIND)/include -I$(LIBMALLOCHOOKS)/include -I$(LIBALLOCS)/contrib/liballocstool/include
 LDFLAGS += -L$(LIBALLOCS)/lib -L$(LIBALLOCS)/libsystrap -fno-lto
 
 #CFLAGS += -fkeep-inline-functions
 CFLAGS += -std=gnu99 -g -fPIC -I../include
+CFLAGS += -Werror=implicit-function-declaration -Werror=incompatible-pointer-types
 #CFLAGS += -Wall -Wextra -Wno-unused-parameter
 # debugging version
 ifneq ($(DEBUG),)

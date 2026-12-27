@@ -254,7 +254,7 @@ static _Bool should_report_failure_at(const void *site, const struct uniqtype *m
 	else return 0;
 }
 
-static void print_exit_summary(void)
+static void print_libcrunch_exit_summary(void)
 {
 	if (__libcrunch_begun == 0 && __libcrunch_ptr_derefs == 0
 		&& __libcrunch_fetch_bounds_called == 0 /* FIXME: replace with __fetch_bounds_internal failure counter */
@@ -614,7 +614,7 @@ static void early_init(void)
 	verbose = __libcrunch_debug_level >= 1 || getenv("LIBCRUNCH_VERBOSE");
 	
 	// print a summary when the program exits
-	atexit(print_exit_summary);
+	atexit(print_libcrunch_exit_summary);
 }
 
 static void clear_mem_refbits(void)
@@ -874,10 +874,10 @@ __libcrunch_check_init();
 	if (__builtin_expect(err != NULL, 0)) goto out; /* liballocs has already counted this abort */ \
 
 #define DO_PRECISIFY(alloc_uniqtype, alloc_start, alloc_size_bytes, allocator) \
-	if (alloc_uniqtype && alloc_uniqtype->make_precise) \
+	if (alloc_uniqtype && LIBCRUNCH_MAKE_PRECISE_FN(alloc_uniqtype)) \
 	{ \
 		/* HACK: special-case to avoid overheads of 1-element array type creation */ \
-		if (alloc_uniqtype->make_precise == __liballocs_make_array_precise_with_memory_bounds && \
+		if (LIBCRUNCH_MAKE_PRECISE_FN(alloc_uniqtype) == __liballocs_make_array_precise_with_memory_bounds && \
 			1 == (alloc_size_bytes / alloc_uniqtype->pos_maxoff)) \
 		{ \
 			alloc_uniqtype = UNIQTYPE_ARRAY_ELEMENT_TYPE(alloc_uniqtype); \
@@ -886,7 +886,7 @@ __libcrunch_check_init();
 		{ \
 			/* FIXME: should really do a fuller treatment of make_precise, to allow e.g. */ \
 			/* returning a fresh uniqtype into a buffer, and (even) passing mcontext. */ \
-			alloc_uniqtype = alloc_uniqtype->make_precise(alloc_uniqtype, \
+			alloc_uniqtype = LIBCRUNCH_MAKE_PRECISE_FN(alloc_uniqtype)(alloc_uniqtype, \
 				NULL, 0, (void*) alloc_start, (void*) alloc_start, alloc_size_bytes, \
 				__builtin_return_address(0), NULL); \
 		} \
@@ -1740,7 +1740,7 @@ static _Bool is_generic_pointer_type(struct uniqtype *t)
 static _Bool is_abstract_pointer_type(struct uniqtype *t)
 {
 	return UNIQTYPE_IS_POINTER_TYPE(t)
-		&& t->make_precise;
+		&& LIBCRUNCH_MAKE_PRECISE_FN(t);
 }
 
 int __loosely_like_a_internal(const void *obj, const void *arg)
@@ -2113,7 +2113,6 @@ struct uniqtype *get_or_create_type_of_pointer_to(struct uniqtype *t)
 	if (found_existing) return (struct uniqtype *) found_existing;
 	return NULL; // FIXME: dlalloc/dlbind it
 }
-extern struct uniqtype *pointer_to___uniqtype____PTR___PTR_void;
 int __can_hold_pointer_internal(const void *obj, const void *value)
 {
 	struct allocator *obj_a;
@@ -2279,7 +2278,7 @@ int __can_hold_pointer_internal(const void *obj, const void *value)
 			obj_alloc_size_bytes,
 			/* "pointer to value pointee type"! how do we find this? */
 			//get_or_create_type_of_pointer_to(args.out_seen_at_target_offset),
-			pointer_to___uniqtype____PTR_void,
+			__liballocs_get_or_create_address_type(pointer_to___uniqtype__void),
 			obj_a,
 			obj_alloc_start,
 			obj_alloc_uniqtype

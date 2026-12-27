@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 
+#include <stdio.h>
 #include <string.h>
 #include <dlfcn.h>
 #include <unistd.h>
@@ -17,6 +18,7 @@
 #include "maps.h"
 #include "relf.h"
 #include "systrap.h"
+#include "raw-syscalls-defs.h"
 #include "pageindex.h"
 #include "libcrunch.h"
 #include "libcrunch_private.h"
@@ -140,9 +142,9 @@ void __wrap___liballocs_nudge_mmap(void **p_addr, size_t *p_length, int *p_prot,
 	}
 	
 	// now check we did something sensible
-	if (&pageindex && pageindex)
+	if (&__liballocs_pageindex && __liballocs_pageindex)
 	{
-		assert(pageindex[ ((uintptr_t) (*p_addr)) >> LOG_PAGE_SIZE ] == 0);
+		assert(__liballocs_pageindex[ ((uintptr_t) (*p_addr)) >> LOG_PAGE_SIZE ] == 0);
 	}
 	
 #undef is_in_range
@@ -297,7 +299,7 @@ static void init_shadow_entries(void)
 
 	/* DON'T use __shadow_store_bounds_for here because it requires a type argument. 
 	 * And we are running so early that we might not have our metadata. */
-	for (const char **argvi = lims.argv_vector_start; argvi != lims.argv_vector_terminator; ++argvi)
+	for (const char **argvi = lims.arg_vector_start; argvi != lims.arg_vector_terminator; ++argvi)
 	{
 		/* We're pointing at a stored pointer. */
 		*BASE_STORED(argvi) = (void*) *argvi;
@@ -310,8 +312,8 @@ static void init_shadow_entries(void)
 		*SIZE_STORED(envi) = strlen(*envi) + 1;
 	}
 	/* Leave argv's bounds there on the shadow stack for main() to pick up. */
-	__push_argument_bounds_base_limit(lims.argv_vector_start, 
-			(unsigned long) lims.argv_vector_start, (unsigned long) (lims.argv_vector_terminator + 1));
+	__push_argument_bounds_base_limit(lims.arg_vector_start, 
+			(unsigned long) lims.arg_vector_start, (unsigned long) (lims.arg_vector_terminator + 1));
 	
 	struct link_map *exe_handle = get_exe_handle();
 	void *main_addr = fake_dlsym(exe_handle, "main");
