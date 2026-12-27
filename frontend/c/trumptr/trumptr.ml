@@ -281,13 +281,23 @@ class trumPtrExprVisitor = fun enclosingFile ->
 
   val currentInst : instr option ref = ref None
 
+  val vlaTypeInstrs : (int, instr list) Hashtbl.t = Hashtbl.create 13
+
   method vvdec (v: varinfo) : varinfo visitAction =
     if v.vhasdeclinstruction then SkipChildren else DoChildren
 
   method vinst (i: instr) : instr list visitAction = begin
     currentInst := Some(i); (* used from vexpr *)
     (match i with
-      VarDecl(v, _) -> v.vtype <- visitCilType (self :> cilVisitor) v.vtype
+      VarDecl(v, _) ->
+        let instrs = try Hashtbl.find vlaTypeInstrs v.vid
+          with Not_found ->
+            v.vtype <- visitCilType (self :> cilVisitor) v.vtype;
+            let queued = self#unqueueInstr () in
+            Hashtbl.add vlaTypeInstrs v.vid queued;
+            queued
+        in
+        self#queueInstr instrs
     | _ -> ());
     
     (* Note that for function calls the CIL documentation says
@@ -679,7 +689,7 @@ class trumPtrExprVisitor = fun enclosingFile ->
   
   method vexpr (e: exp) : exp visitAction = 
     let location = match !currentInst with
-      None -> Cil.locUnknown
+      None -> {Cil.locUnknown with file = "(unknown)"}
     | Some(i) -> begin match i with
           | Set(lv, e, l, _) -> l
           | VarDecl(v, l) -> l

@@ -19,7 +19,6 @@ export LDFLAGS += \
 CXXFLAGS += -I$(SRCROOT)/include
 
 LIBALLOCS ?= $(SRCROOT)/../liballocs
-LIBALLOCS_BASE ?= $(realpath $(LIBALLOCS))
 
 OCAMLFIND ?= ocamlfind
 

@@ -162,12 +162,22 @@ class vsimpleVisitor = object(self)
     thefunc := Some(fundec) ;
     DoChildren
 
+  val vlaTypeInstrs : (int, instr list) Hashtbl.t = Hashtbl.create 13
+
   method vvdec (v: varinfo) : varinfo visitAction =
     if v.vhasdeclinstruction then SkipChildren else DoChildren
 
   method vinst inst =
     (match inst with
-      VarDecl(v, _) -> v.vtype <- visitCilType (self :> cilVisitor) v.vtype
+      VarDecl(v, _) ->
+        let instrs = try Hashtbl.find vlaTypeInstrs v.vid
+          with Not_found ->
+            v.vtype <- visitCilType (self :> cilVisitor) v.vtype;
+            let queued = self#unqueueInstr () in
+            Hashtbl.add vlaTypeInstrs v.vid queued;
+            queued
+        in
+        assignment_list := List.rev instrs
     | _ -> ());
     DoChildren
 
