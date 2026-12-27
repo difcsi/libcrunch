@@ -1329,7 +1329,10 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                     )]
                     in
                     let callsForOneLocal (containedShadowedExpr : Cil.exp) shadowExpr arrayIndexExpr = 
-                        copyShadowFromStackToLocal (self#shadowLvalForLocalLval (lhost, loff)) containedShadowedExpr shadowExpr arrayIndexExpr
+                        let singleLv = match containedShadowedExpr with
+                            Lval(lv) -> lv | _ -> failwith "storing to non-lvalue"
+                        in
+                        copyShadowFromStackToLocal (self#shadowLvalForLocalLval singleLv) containedShadowedExpr shadowExpr arrayIndexExpr
                     in
                     let callsForOneNonLocal containedShadowedExpr shadowExpr arrayIndexExpr =
                         (* let singlelvExpr = containedShadowedExpr (Lval olv) in *)

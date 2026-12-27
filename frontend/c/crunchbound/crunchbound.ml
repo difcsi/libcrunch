@@ -2996,7 +2996,10 @@ class crunchBoundVisitor = fun enclosingFile ->
                                 let callsForOneLocal containedPtrExp blah arrayIndexExp = 
                                     debug_print 1 ("At result-peek time (local), expr " ^ (expToString containedPtrExp)
                                        ^ " is paired with " ^ (expToString arrayIndexExp) ^ "\n"); flush stderr;
-                                    writeOneLocal (localLvalToBoundsFun (lhost, loff)) containedPtrExp blah arrayIndexExp
+                                    let singleLv = match containedPtrExp with
+                                        Lval(lv) -> lv | _ -> failwith "storing to non-lvalue"
+                                    in
+                                    writeOneLocal (localLvalToBoundsFun singleLv) containedPtrExp blah arrayIndexExp
                                 in
                                 let callsForOneNonLocal containedPtrExp blah arrayIndexExp =
                                 (* We copy each individual bounds value to the temporary local,
