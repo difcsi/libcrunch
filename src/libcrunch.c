@@ -2860,9 +2860,7 @@ static void report_untyped_fetch(const void *site)
 		site, format_symbolic_address(site));
 }
 
-__libcrunch_bounds_t 
-(__attribute__((pure)) __fetch_bounds_ool)
-(const void *ptr, const void *derived_ptr, struct uniqtype *t)
+static __libcrunch_bounds_t fetch_bounds(const void *ptr, const void *derived_ptr, struct uniqtype *t, const void *site)
 {
 	++__libcrunch_fetch_bounds_called; // TEMP
 	if (__libcrunch_ptr_trap_bits(ptr) == LIBCRUNCH_TRAP_INVALID)
@@ -2871,7 +2869,7 @@ __libcrunch_bounds_t
 	}
 	if (!t)
 	{
-		report_untyped_fetch(__builtin_return_address(0));
+		report_untyped_fetch(site);
 		return __libcrunch_max_bounds(ptr);
 	}
 	/* If we have one-past pointers, pretend we're asking for one before.
@@ -2904,9 +2902,16 @@ __libcrunch_bounds_t
 	return __fetch_bounds_internal(ptr, derived_ptr, t);
 }
 
-static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqtype *t, _Bool was_one_past)
+__libcrunch_bounds_t 
+(__attribute__((pure)) __fetch_bounds_ool)
+(const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
-	__libcrunch_bounds_t after = __fetch_bounds_ool(ptr, ptr, t);
+	return fetch_bounds(ptr, derived_ptr, t, __builtin_return_address(0));
+}
+
+static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqtype *t, _Bool was_one_past, const void *site)
+{
+	__libcrunch_bounds_t after = fetch_bounds(ptr, ptr, t, site);
 	if (!t || ptr == (const char *) -1 || is_char_type(t) || t->pos_maxoff == 0 || t->pos_maxoff == UNIQTYPE_POS_MAXOFF_UNBOUNDED
 		|| (const char *) __libcrunch_get_base(after, ptr) != ptr) return after;
 	struct bounds_query q;
@@ -2927,8 +2932,8 @@ static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqt
 __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const void *ptr, struct uniqtype *t);
 __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const void *ptr, struct uniqtype *t)
 {
-	if (__libcrunch_is_trap_ptr(ptr)) return __fetch_bounds_ool(ptr, ptr, t);
-	return fetch_bounds_both_ways(ptr, t, 0);
+	if (__libcrunch_is_trap_ptr(ptr)) return fetch_bounds(ptr, ptr, t, __builtin_return_address(0));
+	return fetch_bounds_both_ways(ptr, t, 0, __builtin_return_address(0));
 }
 
 __libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t);
@@ -2937,16 +2942,16 @@ __libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_
 	const char *ptr = (const char *) __libcrunch_detrap(*p_ptr);
 	if (t && t->pos_maxoff != 0 && t->pos_maxoff != UNIQTYPE_POS_MAXOFF_UNBOUNDED)
 	{
-		__libcrunch_bounds_t whole = __fetch_bounds_ool(ptr - 1, ptr - 1, pointer_to___uniqtype__signed_char);
+		__libcrunch_bounds_t whole = fetch_bounds(ptr - 1, ptr - 1, pointer_to___uniqtype__signed_char, __builtin_return_address(0));
 		if (ptr >= (const char *) __libcrunch_get_limit(whole, ptr - 1))
 		{
-			return is_char_type(t) ? whole : __fetch_bounds_ool(*p_ptr, *p_ptr, t);
+			return is_char_type(t) ? whole : fetch_bounds(*p_ptr, *p_ptr, t, __builtin_return_address(0));
 		}
 		*p_ptr = ptr;
-		return is_char_type(t) ? whole : fetch_bounds_both_ways(ptr, t, 1);
+		return is_char_type(t) ? whole : fetch_bounds_both_ways(ptr, t, 1, __builtin_return_address(0));
 	}
 	if (!t) *p_ptr = ptr;
-	return __fetch_bounds_ool(*p_ptr, *p_ptr, t);
+	return fetch_bounds(*p_ptr, *p_ptr, t, __builtin_return_address(0));
 }
 
 /* Use this naive libdl-based version */
