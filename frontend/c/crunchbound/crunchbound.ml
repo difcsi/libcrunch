@@ -3643,13 +3643,12 @@ class crunchBoundVisitor = fun enclosingFile ->
           let maybePathToRoot = List.find_opt (fun (e, _, _) -> e == outerE) !pathsToRoot
           in
           let isStepToContainer = List.memq outerE !stepsToContainer
-            || (maybePathToRoot <> None && not !skipSecondarySplit)
           in
           let foundRoot = ref None
           in
           let _ = match simplifiedE with
                 CastE(_, targetT, subE) ->
-                    if List.memq outerE !stepsToContainer || castsToContainer targetT subE
+                    if isStepToContainer || castsToContainer targetT subE
                     then stepsToContainer := subE :: !stepsToContainer;
                     (match maybePathToRoot with
                         Some(_, rootTS, root) ->
