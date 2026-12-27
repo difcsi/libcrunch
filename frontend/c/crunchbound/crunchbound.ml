@@ -2687,6 +2687,7 @@ class crunchBoundVisitor = fun enclosingFile ->
 
   method vinst (outerI: instr) : instr list visitAction = begin
     currentInst := Some(outerI); (* used from vexpr *)
+    underAddrOf := false;
     (match outerI with
       VarDecl(v, _) ->
         let instrs = try Hashtbl.find vlaTypeInstrs v.vid
