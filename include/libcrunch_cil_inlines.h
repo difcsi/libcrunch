@@ -199,12 +199,12 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __libcrunch_ch
 	return 0;
 }
 
-extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_check_local_bounds)(int idx, int limit);
-extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_check_local_bounds)(int idx, int limit)
+extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_check_local_bounds)(long idx, long limit);
+extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_check_local_bounds)(long idx, long limit)
 {
 #ifndef LIBCRUNCH_NOOP_INLINES
 	/* FIXME: actually do something more sophisticated involving trap pointers here. */
-	if (unlikely(idx >= limit)) abort();
+	if (unlikely((unsigned long) idx >= (unsigned long) limit)) abort();
 #endif
 }
 

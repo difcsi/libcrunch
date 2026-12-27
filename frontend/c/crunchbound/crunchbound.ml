@@ -1809,9 +1809,9 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
                             false, [])) 
     ;
     helperFunctions.checkLocalBounds <- findOrCreateExternalFunctionInFile
-                            enclosingFile "__libcrunch_check_local_bounds" (TFun(intType, 
-                            Some [ ("ptr", intType, []);
-                                   ("limit", intType, [])
+                            enclosingFile "__libcrunch_check_local_bounds" (TFun(voidType, 
+                            Some [ ("idx", longType, []);
+                                   ("limit", longType, [])
                             ], 
                             false, [])) 
     ;
