@@ -76,7 +76,9 @@ let rec simplifyPtrExprs someE =
     |CastE(kind, subT, subE) -> 
         let simplifiedSubE = simplifyPtrExprs subE
         in
-        if getConcreteType (Cil.typeSig subT) = getConcreteType (Cil.typeSig (Cil.typeOf simplifiedSubE))
+        let typeSigNoAttrs = Cil.typeSigWithAttrs (fun attrs -> [])
+        in
+        if typeSigNoAttrs subT = typeSigNoAttrs (Cil.typeOf simplifiedSubE)
         then simplifiedSubE else CastE(kind, subT, simplifiedSubE)
     |AddrOf(Var(vi), offs) -> AddrOf(Var(vi), simplifyOffset offs)
     |AddrOf(Mem(subE), offs) -> AddrOf(Mem(simplifyPtrExprs subE), simplifyOffset offs)
