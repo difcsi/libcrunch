@@ -132,6 +132,33 @@ let typeHasNoSize t wholeFile = match Cil.typeSig t with
   | TSComp(_, _, _) as ts -> tsIsUndefinedType ts wholeFile
   | _ -> false
 
+let qualifierNames = ["const"; "pconst"; "volatile"]
+
+let rec qualifiersOf t = List.filter (fun (Attr(name, _)) -> List.mem name qualifierNames) (Cil.typeAttrs t)
+  @ (match Cil.unrollType t with
+        TArray(at, _, _) -> qualifiersOf at
+      | _ -> [])
+
+let isVolatileOrArrayOfVolatile t = Cil.hasAttribute "volatile" (qualifiersOf t)
+
+let typeOfPtrExp ptrE =
+    let rec qualify attrs t = match Cil.unrollType t with
+        TArray(at, boundExpr, arrayAttrs) -> TArray(qualify attrs at, boundExpr, arrayAttrs)
+      | _ -> typeAddAttributes attrs t
+    in
+    let rec qualifiersOfContainers host prevOffset offs = match offs with
+        NoOffset -> []
+      | Field(fi, rest) -> qualifiersOf (Cil.typeOf (Lval(host, prevOffset)))
+            @ qualifiersOfContainers host (offsetAppend prevOffset (Field(fi, NoOffset))) rest
+      | Index(intE, rest) -> qualifiersOfContainers host (offsetAppend prevOffset (Index(intE, NoOffset))) rest
+    in
+    match (ptrE, Cil.typeOf ptrE) with
+        ((AddrOf(host, offs) | StartOf(host, offs)), TPtr(pt, attrs)) ->
+            let containerQualifiers = qualifiersOfContainers host NoOffset offs in
+            if containerQualifiers = [] then TPtr(pt, attrs)
+            else TPtr(qualify containerQualifiers pt, dropAttributes qualifierNames attrs)
+      | (_, t) -> t
+
 let castDropsQualifiers sourceT targetT =
     match Cil.unrollType sourceT, Cil.unrollType targetT with
         TPtr(sourcePt, _), TPtr(targetPt, _) ->
@@ -1245,7 +1272,7 @@ let hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction help
      # the deref check and the adjust check.
      *)
     let loc = instrLoc currentInst in
-    let exprTmpVar = Cil.makeTempVar ~name:"__cil_adjexpr_" enclosingFunction (typeOf ptrExp) in
+    let exprTmpVar = Cil.makeTempVar ~name:"__cil_adjexpr_" enclosingFunction (typeOfPtrExp ptrExp) in
     let boundsDescrForAdjustedExpr = boundsDescrForExpr ptrExp currentFuncAddressTakenLocalNames localLvalToBoundsFun !tempLoadExprs enclosingFile
     in
     let _ = match boundsDescrForAdjustedExpr with 
@@ -3788,8 +3815,8 @@ class castVolatileArgumentsVisitor = fun enclosingFile -> object(self)
           h.pushResultBoundsBaseLimit; h.fetchAndPushResultBounds; h.peekResultBounds; h.makeInvalidBounds;
           h.fullCheckDerivePtr; h.detrap; h.storePointerNonLocal; h.storePointerNonLocalViaVoidptrptr; h.checkDeref ]
       in
-      let pointsToVolatile e = match Cil.unrollType (Cil.typeOf e) with
-          TPtr(pt, _) -> Cil.hasAttribute "volatile" (Cil.typeAttrs pt)
+      let pointsToVolatile e = match Cil.unrollType (typeOfPtrExp e) with
+          TPtr(pt, _) -> isVolatileOrArrayOfVolatile pt
         | _ -> false
       in
       match i with
