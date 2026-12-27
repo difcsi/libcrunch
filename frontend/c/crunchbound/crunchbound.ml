@@ -3819,7 +3819,7 @@ class crunchBoundVisitor = fun enclosingFile ->
     ) (* end ChangeDoChildrenPost *)
 end
 
-class castVolatileArgumentsVisitor = fun enclosingFile -> object(self)
+class castPointerArgumentsVisitor = fun enclosingFile -> object(self)
   inherit (crunchBoundBasicVisitor enclosingFile)
 
   method vfunc (f: fundec) : fundec visitAction = 
@@ -3837,10 +3837,15 @@ class castVolatileArgumentsVisitor = fun enclosingFile -> object(self)
           TPtr(pt, _) -> isVolatileOrArrayOfVolatile pt
         | _ -> false
       in
+      let rec uncastFromVla e = match e with
+          CastE(_, castT, subE) when isPointerToVariableLengthArray castT && isPointerType (Cil.typeOf subE) -> uncastFromVla subE
+        | _ -> e
+      in
       match i with
-          Call(out, (Lval(Var(fvi), NoOffset) as calledE), args, loc, eloc) when isHelper fvi && List.exists pointsToVolatile args ->
+          Call(out, (Lval(Var(fvi), NoOffset) as calledE), args, loc, eloc) when isHelper fvi ->
               ChangeTo [Call(out, calledE, List.map (fun arg ->
-                  if pointsToVolatile arg then CastE(Explicit, voidConstPtrType, arg) else arg
+                  let uncast = uncastFromVla arg in
+                  if uncast != arg || pointsToVolatile arg then CastE(Explicit, voidConstPtrType, uncast) else arg
               ) args, loc, eloc)]
         | _ -> SkipChildren
 end
@@ -4316,7 +4321,7 @@ let feature : Feature.t =
       in
       visitCilFileSameGlobals (createHelpersVisitor :> cilVisitor) fl;
       visitCilFileSameGlobals (new crunchBoundVisitor fl (createHelpersVisitor#getCreatedHelpers ())) fl;
-      visitCilFileSameGlobals (new castVolatileArgumentsVisitor fl) fl;
+      visitCilFileSameGlobals (new castPointerArgumentsVisitor fl) fl;
       if (not !skipSecondarySplit) then 
         let splitVisitor = new primarySecondarySplitVisitor fl in
         visitCilFileSameGlobals splitVisitor fl
