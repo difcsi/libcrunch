@@ -2508,7 +2508,7 @@ static _Bool bounds_cb(struct uniqtype *u, struct uniqtype_containment_ctxt *ucc
 
 __libcrunch_bounds_t __fetch_bounds_internal(const void *obj, const void *derived, const struct uniqtype *t)
 {
-	if (!obj) goto return_min_bounds;
+	if (!obj || obj == (void*) -1) return __make_bounds((unsigned long) obj, (unsigned long) obj + 1);
 	
 	CHECK_INIT
 	DO_QUERY(obj)
