@@ -127,6 +127,11 @@ let isPointerToVariableLengthArray t = match Cil.unrollType t with
     TPtr(pt, _) -> isVariableLengthArray pt
   | _ -> false
 
+let typeHasNoSize t wholeFile = match Cil.typeSig t with
+    TSFun(_, _, _, _) -> true
+  | TSComp(_, _, _) as ts -> tsIsUndefinedType ts wholeFile
+  | _ -> false
+
 let castDropsQualifiers sourceT targetT =
     match Cil.unrollType sourceT, Cil.unrollType targetT with
         TPtr(sourcePt, _), TPtr(targetPt, _) ->
@@ -779,7 +784,7 @@ let rec boundsDescrForExpr e currentFuncAddressTakenLocalNames localLvalToBounds
             BinOp(
             Mult, 
             makeIntegerConstant arrayElementCount, 
-            (if isFunctionType arrayElementT || tsIsUndefinedType (Cil.typeSig arrayElementT) wholeFile then one else SizeOf(arrayElementT)), 
+            (if typeHasNoSize arrayElementT wholeFile then one else SizeOf(arrayElementT)), 
             ulongType)
         in
         let limitExpr = BinOp(PlusA, baseExpr, sizeExpr, ulongType)
