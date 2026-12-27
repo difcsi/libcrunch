@@ -3709,7 +3709,7 @@ class crunchBoundVisitor = fun enclosingFile ->
              (let maybeAdjustment = begin match e with
               |  BinOp(PlusPI, ptrExp, intExp, t) -> Some(ptrExp, intExp)
               |  BinOp(IndexPI, ptrExp, intExp, t) -> Some(ptrExp, intExp)
-              |  BinOp(MinusPI, ptrExp, intExp, t) -> Some(ptrExp, UnOp(Neg, intExp, Cil.typeOf intExp))
+              |  BinOp(MinusPI, ptrExp, intExp, t) -> Some(ptrExp, UnOp(Neg, CastE(Explicit, longType, intExp), longType))
               |  _ -> None
           end in match maybeAdjustment with
             None -> begin

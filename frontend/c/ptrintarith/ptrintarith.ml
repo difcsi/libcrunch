@@ -73,7 +73,7 @@ class ptrIntArithVisitor = fun enclosingFile ->
         begin
             match outerE with
                 BinOp(MinusPI, subEP, subEI, t) -> 
-                    BinOp(PlusPI, subEP, UnOp(Neg, subEI, Cil.typeOf subEI), t)
+                    BinOp(PlusPI, subEP, UnOp(Neg, CastE(Explicit, longType, subEI), longType), t)
               | BinOp(IndexPI, subEP, subEI, t) -> 
                     BinOp(PlusPI, subEP, subEI, t)
               | _ -> outerE
@@ -81,7 +81,7 @@ class ptrIntArithVisitor = fun enclosingFile ->
            match e with
                BinOp(PlusPI, BinOp(PlusPI, subEP, subEI1, ptrTInner), subEI2, ptrTOuter) ->
                    (* We can rewrite this into a single PlusPI *)
-                   BinOp(PlusPI, subEP, BinOp(PlusA, subEI1, subEI2, Cil.typeOf subEI1), ptrTOuter)
+                   BinOp(PlusPI, subEP, BinOp(PlusA, CastE(Explicit, longType, subEI1), CastE(Explicit, longType, subEI2), longType), ptrTOuter)
           | _ -> e
         )
 end
