@@ -46,16 +46,9 @@ extern struct uniqtype __uniqtype__unsigned_char$8;
  * so a sane compiler should still drop the call. We should probably write
  * the dummy return value to a global or something. */
 void warnx(const char *fmt, ...);
-void vwarnx(const char *fmt, __builtin_va_list ap);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wattributes"
-static void ( __attribute__((pure,noinline)) warnx_pure )(const char *fmt, ...)
-{
-	__builtin_va_list ap;
-	__builtin_va_start(ap, fmt);
-	vwarnx(fmt, ap);
-	__builtin_va_end(ap);
-}
+void ( __attribute__((pure)) warnx_pure )(const char *fmt, ...) __asm__("warnx");
 #pragma GCC diagnostic pop
 
 /* Ideally we really want to fit in 64 bits on x86-64. 

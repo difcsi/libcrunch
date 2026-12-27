@@ -43,7 +43,7 @@ struct __libcrunch_memrange_cache_entry_s
 	const void *range_limit;
 	unsigned period; /* range_base to range_limit must be a multiple of "period" bytes */
 	unsigned offset_to_t; /* at this offset within any period, we have a t */
-	/*struct uniqtype * */ unsigned long t:48;
+	/*struct uniqtype * */ unsigned long t;
 } __attribute__((aligned(64)));
 
 #ifndef LIBCRUNCH_MEMRANGE_CACHE_MAX_SIZE
