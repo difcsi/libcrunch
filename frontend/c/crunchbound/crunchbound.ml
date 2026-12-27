@@ -1388,6 +1388,23 @@ let hoistAndCheckAdjustment ~isBeingDerefed enclosingFile enclosingFunction help
         ( List.fold_left (fun s -> fun xi -> s ^ (instToString xi) ^ ",") "" resInstrs )^ "]\n") in let _ = flush stderr in
     res
 
+let rec withoutIndexing ptrE =
+    let rec zeroIndexes offs = match offs with
+        NoOffset -> NoOffset
+      | Field(fi, rest) -> Field(fi, zeroIndexes rest)
+      | Index(_, rest) -> Index(zero, zeroIndexes rest)
+    in
+    let lvalWithoutIndexing (host, offs) = match host with
+        Mem(memE) -> (Mem(withoutIndexing memE), zeroIndexes offs)
+      | Var(_) -> (host, zeroIndexes offs)
+    in
+    match ptrE with
+        BinOp((PlusPI | IndexPI | MinusPI), subE, _, _) -> withoutIndexing subE
+      | StartOf(lv) -> StartOf(lvalWithoutIndexing lv)
+      | AddrOf(lv) -> AddrOf(lvalWithoutIndexing lv)
+      | Lval(lv) -> Lval(lvalWithoutIndexing lv)
+      | _ -> ptrE
+
 let typeOfRowPointer ptrE =
     let ptrT = Cil.typeOf ptrE in
     TNamed({ tname = "__typeof__(" ^ (expToString (BinOp(PlusPI, ptrE, zero, ptrT))) ^ ")"; ttype = ptrT; treferenced = true }, [])
@@ -1397,7 +1414,8 @@ let hoistAndCheckRowStep ~isBeingDerefed enclosingFile enclosingFunction helperF
         TArray(at, _, _) -> elementType at
       | _ -> t
     in
-    let rowLval = (Mem(originalPtrExp), NoOffset) in
+    let rowTypedPtrExp = withoutIndexing originalPtrExp in
+    let rowLval = (Mem(rowTypedPtrExp), NoOffset) in
     let elemT = elementType (Cil.typeOf (Lval(rowLval))) in
     let rowLength = BinOp(Div, SizeOfE(Lval(rowLval)), SizeOf(elemT), ulongType) in
     let step = if isStaticallyZero intExp then zero
@@ -1407,7 +1425,7 @@ let hoistAndCheckRowStep ~isBeingDerefed enclosingFile enclosingFunction helperF
         (CastE(Explicit, TPtr(elemT, []), ptrExp)) step false
         localLvalToBoundsFun currentFuncAddressTakenLocalNames currentInst tempLoadExprs
     in
-    (CastE(Explicit, typeOfRowPointer originalPtrExp, Lval(Var(tempVar), NoOffset)), checkInstrs)
+    (CastE(Explicit, typeOfRowPointer rowTypedPtrExp, Lval(Var(tempVar), NoOffset)), checkInstrs)
 
 let hoistCast exprTmpVar enclosingFile enclosingFunction helperFunctions uniqtypeGlobals castFromExp castExp castToTS localLvalToBoundsFun currentFuncAddressTakenLocalNames currentInst tempLoadExprs = 
     let loc = instrLoc currentInst in
@@ -3574,7 +3592,7 @@ class crunchBoundVisitor = fun enclosingFile ->
                 in
                 let targetSize = match simplifiedE with
                     BinOp(_, originalE1, _, _) when isPointerToVariableLengthArray (Cil.typeOf originalE1) ->
-                        SizeOfE(Lval(Mem(originalE1), NoOffset))
+                        SizeOfE(Lval(Mem(withoutIndexing originalE1), NoOffset))
                   | _ -> SizeOf (unifyPointerTargetTypes (Cil.typeOf e1) (Cil.typeOf e2))
                 in
                 BinOp(Div, CastE(Explicit, longType, BinOp(MinusA, e1ToUse, e2ToUse, ulongType)), 
