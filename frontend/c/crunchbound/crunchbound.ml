@@ -3737,9 +3737,29 @@ class crunchBoundVisitor = fun enclosingFile ->
                     CastE(Explicit, longType, targetSize),
                     (* ptrdiff_t *) longType)
           | CastE(kind, targetT, subex) (* <-- this is "e" *) -> (
-              let isCastOfRoot = match maybePathToRoot with
-                  Some(_, rootTS, root) when getConcreteType (Cil.typeSig (Cil.typeOf subex)) = rootTS -> root := Some(subex); true
-                | _ -> false
+              let (isCastOfRoot, subex, e) = match maybePathToRoot with
+                  Some(_, rootTS, root) when getConcreteType (Cil.typeSig (Cil.typeOf subex)) = rootTS ->
+                    let rootE = match subex with
+                        Lval(Var(vi), NoOffset) when varinfoIsLocal vi !currentFuncAddressTakenLocalNames -> subex
+                      | AddrOf(Var(_), _) | StartOf(Var(_), _) -> subex
+                      | _ when isPointerToVariableLengthArray (Cil.typeOf subex) -> subex
+                      | _ ->
+                        let rootVar = Cil.makeTempVar ~name:"__cil_castroot_" f (typeRemoveAttributes qualifierNames (Cil.typeOf subex))
+                        in
+                        let localLvalToBoundsFun = boundsLvalForLocalLval boundsLocals f enclosingFile
+                        in
+                        let boundsDescr = boundsDescrForExpr subex !currentFuncAddressTakenLocalNames localLvalToBoundsFun
+                            !tempLoadExprs enclosingFile
+                        in
+                        self#queueInstr (Set((Var(rootVar), NoOffset), subex, l, l)
+                            :: localBoundsUpdateInstrs ~doFetchOol:false (localLvalToBoundsFun (Var(rootVar), NoOffset))
+                                (Lval(Var(rootVar), NoOffset)) boundsDescr helperFunctions l enclosingFile
+                                (pointeeUniqtypeGlobalPtr subex enclosingFile uniqtypeGlobals));
+                        Lval(Var(rootVar), NoOffset)
+                    in
+                    root := Some(rootE);
+                    (true, rootE, CastE(kind, targetT, rootE))
+                | _ -> (false, subex, e)
               in
               let subexT = Cil.typeOf subex in 
               let subexTs = getConcreteType(Cil.typeSig(subexT)) in
