@@ -2633,10 +2633,10 @@ static _Bool find_type(const struct bounds_query *q, const char *obj, const stru
 	return 1;
 }
 
-static struct range find_containing_object(const struct bounds_query *q, const char *obj, _Bool search_heap)
+static struct range find_containing_object(const struct bounds_query *q, const char *obj)
 {
 	struct range found = { q->alloc_start, q->alloc_limit }, around = found;
-	if (!search_heap && !is_stack_allocator(q->a) && !is_static_allocator(q->a)) return found;
+	if (!is_stack_allocator(q->a) && !is_static_allocator(q->a)) return found;
 	_Bool is_frame = is_stack_allocator(q->a);
 	struct uniqtype *u = q->alloc_uniqtype;
 	while (is_frame || around.base != obj)
@@ -2756,7 +2756,7 @@ static struct range find_and_cache_bounds(const struct bounds_query *q, const ch
 	_Bool has_larger = is_cast && find_larger_objects_at(q, obj, t, &larger);
 	if (t->pos_maxoff == UNIQTYPE_POS_MAXOFF_UNBOUNDED || !find_type(q, obj, t, &found, &is_whole))
 	{
-		return find_containing_object(q, obj, has_larger);
+		return find_containing_object(q, obj);
 	}
 	if (q->a && q->a->is_cacheable) cache_bounds(found.base, found.limit, t->pos_maxoff > 0 ? t->pos_maxoff : 1, 0, t,
 			/* depth */ is_whole ? 0 : 1);
@@ -3080,7 +3080,7 @@ static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqt
 	if (!(last >= q.alloc_start && find_type(&q, last, t, &before, NULL)))
 	{
 		if (!was_one_past) return after;
-		before = find_containing_object(&q, ptr - 1, 0);
+		before = find_containing_object(&q, ptr - 1);
 	}
 	if (before.limit != ptr) return after;
 	return __make_bounds((unsigned long) before.base, (unsigned long) __libcrunch_get_limit(after, ptr));
