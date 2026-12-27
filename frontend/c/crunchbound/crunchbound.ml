@@ -161,6 +161,10 @@ let isPointerToVariableLengthArray t = match Cil.unrollType t with
     TPtr(pt, _) -> isVariableLengthArray pt
   | _ -> false
 
+let fieldsWithoutFlexibleArray ci = List.filter (fun fi -> match Cil.unrollType fi.ftype with
+    TArray(_, None, _) -> false
+  | _ -> true) ci.cfields
+
 let varinfoIsLocal vi currentFuncAddressTakenLocalNames = not vi.vglob && 
     ( let isAT = (List.mem vi.vname currentFuncAddressTakenLocalNames)
       in
@@ -301,7 +305,7 @@ let rec boundsTForT (t : Cil.typ) gs =
       | TNamed(ti, attrs) -> boundsTForT ti.ttype gs
       | TComp(ci, attrs) -> 
             List.fold_left (fun x -> fun y -> boundsTPlusBoundsT x y gs) None (
-                List.map (fun fi -> boundsTForT fi.ftype gs) ci.cfields
+                List.map (fun fi -> boundsTForT fi.ftype gs) (fieldsWithoutFlexibleArray ci)
             )
       | TEnum(ei, attrs) -> None
       | TBuiltin_va_list(attrs) -> None
@@ -769,6 +773,10 @@ let rec boundsDescrForExpr e currentFuncAddressTakenLocalNames localLvalToBounds
         in
         BoundsBaseLimitRvals(baseExpr, limitExpr)
     in
+    let boundsOfFlexibleArray memExp =
+        if !noObjectTypeInfo then boundsDescrForExpr memExp currentFuncAddressTakenLocalNames localLvalToBoundsFun tempLoadExprs wholeFile
+        else MustFetch(UnknownOrigin)
+    in
     match simplifiedPtrExp with
         Lval(Var(someVi), someOffset) when hostIsLocal (Var(someVi)) currentFuncAddressTakenLocalNames -> 
             (* - it's an also-local pointer (perhaps a subobject of a local struct/array)
@@ -878,7 +886,8 @@ let rec boundsDescrForExpr e currentFuncAddressTakenLocalNames localLvalToBounds
              * Note that offsets never deref! So we're always staying within
              * the same object. *) (
               debug_print 1 ("Expr " ^ (expToString e) ^ " takes addr of var or field (case 3)\n");
-              handleAddrOfVarOrField (Mem(memExp)) someOffset
+              try handleAddrOfVarOrField (Mem(memExp)) someOffset
+              with Not_found -> boundsOfFlexibleArray memExp
             )
             (* ELSE
              * - If the offset is empty or only indexes, 
@@ -891,9 +900,10 @@ let rec boundsDescrForExpr e currentFuncAddressTakenLocalNames localLvalToBounds
       | StartOf(Mem(memExp), someOffset) 
         when offsetContainsField someOffset -> (
              debug_print 1 ("Expr " ^ (expToString e) ^ " takes addr of var or field (case 4)\n");
-             handleAddrOfVarOrField (Mem(memExp)) (offsetFromList (
+             try handleAddrOfVarOrField (Mem(memExp)) (offsetFromList (
                (offsetToList someOffset) @ [Index(zero, NoOffset)]
              ))
+             with Not_found -> boundsOfFlexibleArray memExp
         )
       | AddrOf(Mem(Lval(Var(lvi), varOff)) (* what about nested lvals in here? *), addrOff)
         when varinfoIsLocal lvi currentFuncAddressTakenLocalNames ->
@@ -1856,7 +1866,7 @@ let containedPointerExprsForExpr ?forceIncludeVoidPointers:(forceIncludeVoidPoin
                 ) thisFieldOffsets
                 in
                 acc @ withField
-            ) [] ci.cfields
+            ) [] (fieldsWithoutFlexibleArray ci)
       | TEnum(ei, attrs) -> []
       | TBuiltin_va_list(attrs) -> []
     in
