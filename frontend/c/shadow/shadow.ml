@@ -10,6 +10,8 @@ open Cilallocs
 
 let int128Type = TInt(IInt128, [])
 
+let makeIntegerConstant n = Cilallocs.makeIntegerConstant (cilint_of_int64 n)
+
 let stringStartsWith s pref = 
   if (String.length s) >= (String.length pref) 
   then (String.sub s 0 (String.length pref)) = pref 
@@ -22,7 +24,7 @@ let instrLoc (maybeInst : Cil.instr option) =
 
 let rec uncastExpr e = 
     match e with
-        CastE(castT, subE) -> uncastExpr subE
+        CastE(_, castT, subE) -> uncastExpr subE
         | _ -> e
  
 let rec findFiNamed name (cfs: fieldinfo list) =
@@ -35,8 +37,13 @@ let isCompOrArray t = match Cil.typeSig t with
   | TSComp(_, _, _) -> true
   | _ -> false
 
+let rec isVariableLengthArray t = match Cil.unrollType t with
+    TArray(at, Some(boundExpr), _) -> constInt64ValueOfExpr boundExpr = None || isVariableLengthArray at
+  | TArray(at, None, _) -> isVariableLengthArray at
+  | _ -> false
+
 let instrIsCallTo f instr = match instr with
-    Call(_, Lval(Var(fvar), NoOffset), _, _) when fvar == f -> true
+    Call(_, Lval(Var(fvar), NoOffset), _, _, _) when fvar == f -> true
   | _ -> false
 
 let makeSizeOfPointeeType ptrExp = 
@@ -66,11 +73,11 @@ let rec simplifyPtrExprs someE =
     |Lval(Mem(subE), offs) -> Lval(Mem(simplifyPtrExprs subE), simplifyOffset offs)
     |UnOp(op, subE, subT) -> UnOp(op, simplifyPtrExprs subE, subT)
     |BinOp(op, subE1, subE2, subT) -> BinOp(op, simplifyPtrExprs subE1, simplifyPtrExprs subE2, subT)
-    |CastE(subT, subE) -> 
+    |CastE(kind, subT, subE) -> 
         let simplifiedSubE = simplifyPtrExprs subE
         in
         if getConcreteType (Cil.typeSig subT) = getConcreteType (Cil.typeSig (Cil.typeOf simplifiedSubE))
-        then simplifiedSubE else CastE(subT, simplifiedSubE)
+        then simplifiedSubE else CastE(kind, subT, simplifiedSubE)
     |AddrOf(Var(vi), offs) -> AddrOf(Var(vi), simplifyOffset offs)
     |AddrOf(Mem(subE), offs) -> AddrOf(Mem(simplifyPtrExprs subE), simplifyOffset offs)
     |StartOf(Var(vi), offs) -> StartOf(Var(vi), simplifyOffset offs)
@@ -359,14 +366,14 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
             None -> None
           | Some(TComp(ci, attrs)) when ci.cname = shadowCompName ->
                 if n = Int64.of_int 1 then Some(shadowType)
-                else Some(TArray(shadowType, Some(Const(CInt64(n, IInt, None))), []))
+                else Some(TArray(shadowType, Some(makeIntegerConstant n), []))
           | Some(TArray(TComp(ci, attrs), Some(boundExpr), [])) when ci.cname = shadowCompName ->
                 (* Okay, now we have n times as many. *)
                 Some(
                     TArray(shadowType, 
-                            Some(Const(CInt64(Int64.mul n (match constInt64ValueOfExpr boundExpr with
+                            Some(makeIntegerConstant (Int64.mul n (match constInt64ValueOfExpr boundExpr with
                                 Some(m) -> m
-                              | None -> failwith "array bound is not constant (*)"), IInt, None))),
+                              | None -> failwith "array bound is not constant (*)"))),
                           []
                     )
                 )
@@ -642,7 +649,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                  * the stored pointer lval is still memExp *)
                 self#getStoredShadowableLvalForPtrExp memExp
             | (* casts? *)
-                CastE(castT, subE) ->
+                CastE(_, castT, subE) ->
                     (* OVERRIDEME: in crunchbound type-aware mode, we discard this value and recompute *)
                     self#getStoredShadowableLvalForPtrExp subE
             | _ -> None
@@ -673,12 +680,12 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                 (* avoid cyclic comparison *)
                 let sameVi = match (slv, otherSlv) with
                     ((Var(vi1), NoOffset), (Var(vi2), NoOffset)) when vi1.vname = vi2.vname -> true
-                  | ((Var(vi1), Index(Const(CInt64(n1, IInt, None)), NoOffset)), 
-                            (Var(vi2), Index(Const(CInt64(n2, IInt, None)), NoOffset)))
-                                when vi1.vname = vi2.vname && n1 = n2 -> true
+                  | ((Var(vi1), Index(Const(CInt(n1, IInt, None)), NoOffset)), 
+                            (Var(vi2), Index(Const(CInt(n2, IInt, None)), NoOffset)))
+                                when vi1.vname = vi2.vname && compare_cilint n1 n2 = 0 -> true
                   | _ -> slv == otherSlv
                 in
-                if sameVi then [] else [Set( slv, Lval(otherSlv), loc )]
+                if sameVi then [] else [Set( slv, Lval(otherSlv), loc, loc )]
           | ShadowFetch(lf) -> (* fetchOol complication is in here *)
             if doFetchOol then makeCallToFetchShadow slv lf valE loc
             else makeCallToMakeInvalidShadow slv lf valE loc
@@ -743,7 +750,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
              Cil.typeSigWithAttrs dropAttrs targetT = Cil.typeSigWithAttrs dropAttrs sourceT (* FIXME *)
         in
         let rec stripConstCasts someE = match someE with
-                CastE(t, innerE) ->
+                CastE(_, t, innerE) ->
                     if castAffectsConstOnly t (Cil.typeOf innerE)
                     then stripConstCasts innerE
                     else someE
@@ -859,7 +866,8 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                     in Instr(instrsToPrepend @ origInstrList));
                 sid = 0;
                 succs = [];
-                preds = []
+                preds = [];
+                fallthrough = None
             }]}
         ;
         currentFunc := None
@@ -881,7 +889,8 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                 skind = Instr([]);
                 sid = 0;
                 succs = [];
-                preds = []
+                preds = [];
+                fallthrough = None
             }]};
             enclosingFile.globals <- enclosingFile.globals @ [GFun(initFunc, initFunc.svar.vdecl)]
         end
@@ -897,13 +906,13 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
         let ctxt = self#getContext () in
         (* We need to instrument returns. *)
         match outerS.skind with 
-            Return(Some(returnExp), loc) -> (
+            Return(Some(returnExp), loc, _) -> (
                 (* We have to pass some shadow value(s) back -- but only if the caller
                  * is instrumented. Can the inline function take care of that?
                  * No because if our return type is a struct, we have to do
                  * multiple pushes. *)
                 ChangeDoChildrenPost(outerS, fun s -> match s.skind with
-                    Return(Some(returnExp), loc) ->
+                    Return(Some(returnExp), loc, _) ->
                     begin
                     (* OVERRIDEME: pure helpers require special handling here *)
                     let mkReturnShadowBlock rs instrs = {
@@ -913,25 +922,28 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                             skind = Instr(instrs);
                             sid = 0;
                             succs = [];
-                            preds = []
+                            preds = [];
+                            fallthrough = None
                         }; {
                             labels = [];
                             skind = rs;
                             sid = 0;
                             succs = [];
-                            preds = []
+                            preds = [];
+                            fallthrough = None
                         }]
                     }
                     in
                     let mkReturnNoShadowBlock rs instrs = {
                         battrs = [];
-                        bstmts = let justReturn = { labels = []; skind = rs; sid = 0; succs = []; preds = [] } in
+                        bstmts = let justReturn = { labels = []; skind = rs; sid = 0; succs = []; preds = []; fallthrough = None } in
                         if instrs = [] then [justReturn] else [{
                             labels = [];
                             skind = Instr(instrs);
                             sid = 0;
                             succs = [];
-                            preds = []
+                            preds = [];
+                            fallthrough = None
                         }; justReturn ]
                     }
                     in
@@ -947,38 +959,38 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                                     Lval(Var(ctxt.callerIsInstFlagVar), NoOffset);
                                     Lval(slv);
                                 ],
-                                loc
+                                loc, loc
                                 )
                           | ShadowMakeFromRvals(ses) ->
                                 Call( None,
                                 (Lval(Var((helperFunctions#getPushResultShadowManifest ()).svar),NoOffset)),
                                 [
                                     Lval(Var(ctxt.callerIsInstFlagVar), NoOffset);
-                                    CastE(opaqueShadowableT, containedShadowedExp)
+                                    CastE(Explicit, opaqueShadowableT, containedShadowedExp)
                                 ] @ ses,
-                                loc
+                                loc, loc
                                 )
                           | ShadowFetch(LoadedFrom(lh,lo)) ->
                                 Call( None,
                                 (Lval(Var((helperFunctions#getFetchAndPushResultShadow ()).svar),NoOffset)),
                                 [
                                     Lval(Var(ctxt.callerIsInstFlagVar), NoOffset);
-                                    CastE(opaqueShadowableT, containedShadowedExp);
+                                    CastE(Explicit, opaqueShadowableT, containedShadowedExp);
                                     addrOfLv (lh,lo);
                                     descriptorExprForShadowableExpr containedShadowedExp
                                 ],
-                                loc
+                                loc, loc
                                 )
                           | ShadowFetch(_) ->
                                 Call( None,
                                 (Lval(Var((helperFunctions#getFetchAndPushResultShadow ()).svar),NoOffset)),
                                 [
                                     Lval(Var(ctxt.callerIsInstFlagVar), NoOffset);
-                                    CastE(opaqueShadowableT, containedShadowedExp);
+                                    CastE(Explicit, opaqueShadowableT, containedShadowedExp);
                                     nullPtr;
                                     descriptorExprForShadowableExpr containedShadowedExp
                                 ],
-                                loc
+                                loc, loc
                                 )
                         ) returnExp
                         in
@@ -1003,7 +1015,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                                 testForUninstCallerExpression, 
                                 (* true  *) mkReturnNoShadowBlock rs [] (* HMM; why did this use to say shadowReturnInstrList? *),
                                 (* false *) mkReturnShadowBlock rs shadowReturnInstrList,
-                            loc);
+                            loc, loc);
                     s
                 end
                 | _ -> s (* after change, not a Return of Some of *)
@@ -1057,7 +1069,8 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
             callerIsInstFlagVar (* : varinfo *) =
                 Cil.makeTempVar f ~name:"__caller_is_inst_" boolType;
             addressTakenLocalNames (* : string list *) =
-                (let tmp = ref [] in (ignore (visitCilBlock (new addressTakenVisitor tmp) f.sbody); !tmp));
+                (let tmp = ref (List.map (fun vi -> vi.vname)
+                    (List.filter (fun vi -> isVariableLengthArray vi.vtype) f.slocals)) in (ignore (visitCilBlock (new addressTakenVisitor tmp) f.sbody); !tmp));
             savedShadowStackPtrVar (* : varinfo *) =
                 Cil.makeTempVar f ~name:"__shadow_stack_ptr" ulongPtrType;
             shadowLocals (* : varinfo VarinfoMap.t *) =
@@ -1127,7 +1140,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                     BinOp(PlusA, makeIntegerConstant (Int64.of_int baseIdxForContainingFormal),
                         arrayIndexExp, intType) in
                 let debugStringExp = Const(CStr((expToString containedShadowableExp) ^ ", offset "
-                    ^ (expToCilString arrayIndexExp))) in
+                    ^ (expToCilString arrayIndexExp), No_encoding)) in
                 match shadowExp with
                     ShadowLocalLval(Var(bvar), boffset) ->
                     Call(Some(Var(bvar), boffset),
@@ -1135,26 +1148,27 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                         [
                             really;
                             offsetExp;
-                            CastE(opaqueShadowableT, containedShadowableExp);
+                            CastE(Explicit, opaqueShadowableT, containedShadowableExp);
                             debugStringExp
                         ],
-                        bvar.vdecl (* loc *)
+                        bvar.vdecl, bvar.vdecl (* loc *)
                     )
                  | ShadowFetch(LoadedFrom(lh,lo)) ->
+                    let loc = match lh with
+                            (Var(vi)) -> vi.vdecl
+                          | _ -> failwith "address-taken formal but a Mem lvalue"
+                    in
                     Call(None,
                         (Lval(Var((helperFunctions#getPeekAndShadowStoreArgumentShadow ()).svar),NoOffset)),
                         [
                             really;
                             addrOfLv (lh,lo);
                             offsetExp;
-                            CastE(opaqueShadowableT, containedShadowableExp);
+                            CastE(Explicit, opaqueShadowableT, containedShadowableExp);
                             descriptorExprForShadowableExpr containedShadowableExp;
                             debugStringExp
                         ],
-                        (match lh with
-                            (Var(vi)) -> vi.vdecl (* loc *)
-                          | _ -> failwith "address-taken formal but a Mem lvalue"
-                        )
+                        loc, loc
                     )
                  | _ -> failwith "internal error: formal parameter lacks local or shadow-space bounds"
             ) in
@@ -1171,7 +1185,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
             let writeCallerInstFlag
              = [Call(Some(Var(ctxt.callerIsInstFlagVar), NoOffset),
                 Lval(Var((helperFunctions#getTweakArgumentShadowCookie ()).svar), NoOffset), 
-                [CastE(voidConstPtrType, addrOfLv (Var(f.svar), NoOffset))], instrLoc !currentInst)]
+                [CastE(Explicit, voidConstPtrType, addrOfLv (Var(f.svar), NoOffset))], instrLoc !currentInst, instrLoc !currentInst)]
             in
             f.sbody <- {
                 battrs = f.sbody.battrs; 
@@ -1180,7 +1194,8 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                     skind = Instr(writeCallerInstFlag @ formalShadowsInitList);
                     sid = 0;
                     succs = [];
-                    preds = [] 
+                    preds = [];
+                    fallthrough = None
                 } :: f.sbody.bstmts
             }
             ;
@@ -1217,7 +1232,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
         in
         let (maybeSavedShadowStackPtr, shadowSaveInstrs)
          = if passesShadows || returnsShadows then 
-            (Some(ctxt.savedShadowStackPtrVar), [Set((Var(ctxt.savedShadowStackPtrVar), NoOffset), shadowSpExpr, instrLoc !currentInst)])
+            (Some(ctxt.savedShadowStackPtrVar), [Set((Var(ctxt.savedShadowStackPtrVar), NoOffset), shadowSpExpr, instrLoc !currentInst, instrLoc !currentInst)])
             else (None, [])
         in
         begin
@@ -1231,35 +1246,35 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                             [
                                 Lval(slv)
                             ],
-                            instrLoc !currentInst
+                            instrLoc !currentInst, instrLoc !currentInst
                             )
                       | ShadowMakeFromRvals(ses) ->
                             Call( None,
                             (Lval(Var((helperFunctions#getPushArgumentShadowManifest ()).svar),NoOffset)),
                             [
-                                CastE(opaqueShadowableT, containedShadowedExpr)
+                                CastE(Explicit, opaqueShadowableT, containedShadowedExpr)
                             ] @ ses,
-                            instrLoc !currentInst
+                            instrLoc !currentInst, instrLoc !currentInst
                             )
                       | ShadowFetch(LoadedFrom(lh,lo)) ->
                             Call( None,
                             (Lval(Var((helperFunctions#getFetchAndPushArgumentShadow ()).svar),NoOffset)),
                             [
-                                CastE(opaqueShadowableT, containedShadowedExpr);
+                                CastE(Explicit, opaqueShadowableT, containedShadowedExpr);
                                 addrOfLv (lh,lo);
                                 descriptorExprForShadowableExpr containedShadowedExpr
                             ],
-                            instrLoc !currentInst
+                            instrLoc !currentInst, instrLoc !currentInst
                             )
                       | ShadowFetch(_) ->
                             Call( None,
                             (Lval(Var((helperFunctions#getFetchAndPushArgumentShadow ()).svar),NoOffset)),
                             [
-                                CastE(opaqueShadowableT, containedShadowedExpr);
+                                CastE(Explicit, opaqueShadowableT, containedShadowedExpr);
                                 nullPtr;
                                 descriptorExprForShadowableExpr containedShadowedExpr
                             ],
-                            instrLoc !currentInst
+                            instrLoc !currentInst, instrLoc !currentInst
                             )
                 in
                 List.flatten (List.map
@@ -1279,12 +1294,12 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                 [Call(None, 
                     Lval(Var((helperFunctions#getPushArgumentShadowCookie ()).svar), NoOffset),
                     [
-                        CastE(voidConstPtrType, addrOfLv calleeLval);
-                        Const(CStr(expToString calledE))
-                    ], instrLoc !currentInst
+                        CastE(Explicit, voidConstPtrType, addrOfLv calleeLval);
+                        Const(CStr(expToString calledE, No_encoding))
+                    ], instrLoc !currentInst, instrLoc !currentInst
                  );
                  (* also remember the cookie stackaddr *)
-                 Set((Var(ctxt.cookieStackAddrVar), NoOffset), shadowSpExpr, instrLoc !currentInst)
+                 Set((Var(ctxt.cookieStackAddrVar), NoOffset), shadowSpExpr, instrLoc !currentInst, instrLoc !currentInst)
                 ]
                 ) else []
             in
@@ -1300,15 +1315,15 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                         [
                             (* really? only if *)
                             BinOp(Ne, Lval(Mem(Lval(Var(ctxt.cookieStackAddrVar), NoOffset)), NoOffset),
-                                        CastE(ulongType, addrOfLv calleeLval), boolType);
+                                        CastE(Explicit, ulongType, addrOfLv calleeLval), boolType);
                             (* Offset on the shadow stack -- HMM. Is this the same by construction
                              * as the array index in the bounds struct? It should be. *)
                             arrayIndexExpr;
                             (*  const void *ptr *)
-                            CastE(opaqueShadowableT, containedShadowedExpr) (* Lval(lhost, loff) *);
-                            Const(CStr("call to " ^ (expToString calledE)))
+                            CastE(Explicit, opaqueShadowableT, containedShadowedExpr) (* Lval(lhost, loff) *);
+                            Const(CStr("call to " ^ (expToString calledE), No_encoding))
                         ],
-                        instrLoc !currentInst
+                        instrLoc !currentInst, instrLoc !currentInst
                     )]
                     in
                     let callsForOneLocal (containedShadowedExpr : Cil.exp) shadowExpr arrayIndexExpr = 
@@ -1367,7 +1382,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                                         (* ptr *)
                                         Lval(Var(spvi), NoOffset)
                                     ],
-                                    (instrLoc !currentInst)
+                                    (instrLoc !currentInst), (instrLoc !currentInst)
                                     )]
                   | None -> failwith "internal error: didn't save shadow stack pointer"
                 ) else []
@@ -1381,8 +1396,24 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                 shadowCleanupInstructions
     end
 
+  val vlaTypeInstrs : (int, instr list) Hashtbl.t = Hashtbl.create 13
+
+  method vvdec (v: varinfo) : varinfo visitAction =
+    if v.vhasdeclinstruction then SkipChildren else DoChildren
+
   method vinst (outerI: instr) : instr list visitAction = begin
     currentInst := Some(outerI); (* used from vexpr *)
+    (match outerI with
+      VarDecl(v, _) ->
+        let instrs = try Hashtbl.find vlaTypeInstrs v.vid
+          with Not_found ->
+            v.vtype <- visitCilType (self :> cilVisitor) v.vtype;
+            let queued = self#unqueueInstr () in
+            Hashtbl.add vlaTypeInstrs v.vid queued;
+            queued
+        in
+        self#queueInstr instrs
+    | _ -> ());
     ChangeDoChildrenPost([outerI], fun changedInstrs ->
         (* At this point, we've done our thing on the contained expressions.
          * Various queueInstrs have happened and the final instruction is a simplified
@@ -1396,13 +1427,14 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
         let finalI = List.nth changedInstrs ((List.length changedInstrs) - 1)
         in
         let _ = match (finalI, outerI) with
-            (Set(_, _, _), Set(_, _, _)) -> ()
-           | (Call(_, _, _, _), Call(_, _, _, _)) -> ()
+            (Set(_, _, _, _), Set(_, _, _, _)) -> ()
+           | (Call(_, _, _, _, _), Call(_, _, _, _, _)) -> ()
            | (Asm(_, _, _, _, _, _), Asm(_, _, _, _, _, _)) -> ()
+           | (VarDecl(_, _), VarDecl(_, _)) -> ()
            | _ -> failwith "internal: outerI did not match finalI"
         in
         let instrsPlusShadowUpdates = match finalI with
-            Set((lhost, loff), e, l) ->
+            Set((lhost, loff), e, l, _) ->
                 let containedShadowedLvsL = List.map (fun innerE -> match innerE with
                     Lval(lh, lo) -> (lh, lo)
                   | _ -> failwith "impossible: lval yielded non-lv"
@@ -1455,7 +1487,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                 debug_print 1 "Queueing some instructions\n";
                 instrsToPrepend @ changedInstrs (* @ instrsToAppend *)
                 end
-          | Call(olv, calledE, es, l) ->
+          | Call(olv, calledE, es, l, _) ->
               (* Don't instrument calls to our own (liballocs/libcrunch) functions that get -include'd. *)
               (* Also don't instrument calls to __builtin_va_arg (or any builtin?). *)
               begin match calledE with 
@@ -1466,7 +1498,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                     self#rewriteCall olv calledE es l changedInstrs
                 | _ -> self#rewriteCall olv calledE es l changedInstrs
               end
-          | (* Asm(attrs, instrs, locs, u, v, l) -> *) _ -> changedInstrs
+          | Asm(_, _, _, _, _, _) | VarDecl(_, _) -> changedInstrs
         (* end match finalI *)
         in instrsPlusShadowUpdates
   ) (* end ChangeDoChildrenPost *)
@@ -1487,7 +1519,7 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
              * apparent dereferencing exprs, like "sizeof a->b",
              * don't actually do derefs. *)
             let initiallyChangedE = match outerE with
-                SizeOfE(e) -> SizeOf(Cil.typeOf e)
+                SizeOfE(e) when not (isVariableLengthArray (Cil.typeOf e)) -> SizeOf(Cil.typeOf e)
               | x -> x
             in
             ChangeDoChildrenPost(initiallyChangedE, fun i -> i)
@@ -1550,17 +1582,17 @@ class virtual shadowBasicVisitor = fun (enclosingFile : Cil.file) ->
                         Call(Some(Var(tmpVi), NoOffset),
                              Lval(Var(helpedFunction), NoOffset),
                              List.map (fun x -> Lval(Var(x), NoOffset)) f.sformals,
-                             helpedFunction.vdecl
+                             helpedFunction.vdecl, helpedFunction.vdecl
                             )
                     ] in
                     (* When we actually instrument this call, we will need 
                      * the varinfo of the pointer temporary, so we can get its shadow.
                      * We can create the fat value ourselves, and do the two Sets.
                      * So just try to return tmpVi for now. *)
-                    let retStmt = (Return(Some(Lval(Var(tmpVi), NoOffset)), helpedFunction.vdecl))
+                    let retStmt = (Return(Some(Lval(Var(tmpVi), NoOffset)), helpedFunction.vdecl, helpedFunction.vdecl))
                     in
-                    f.sbody <- mkBlock [{ labels = []; skind = Instr(instrs); sid = 0; succs = []; preds = [] };
-                                        { labels = []; skind = retStmt; sid = 0; succs = []; preds = [] }]
+                    f.sbody <- mkBlock [{ labels = []; skind = Instr(instrs); sid = 0; succs = []; preds = []; fallthrough = None };
+                                        { labels = []; skind = retStmt; sid = 0; succs = []; preds = []; fallthrough = None }]
                     ;
                     createdHelpers := (f, helpedFunction) :: !createdHelpers;
                     debug_print 1 ("Created noinline pure helper " ^ name ^ "; we now have " ^ 
@@ -1624,7 +1656,7 @@ class helperizePureCalleesVisitor = fun enclosingFile ->
       = findFatValueTypes enclosingFile.globals fatValueStructTypeName fatValueUnionTypeName
       in
       match i with
-          Call(maybeOlv, calledE, args, l) -> (
+          Call(maybeOlv, calledE, args, l, _) -> (
             debug_print 1 ("helperizePureCallees considering call instr: " ^ (instToString i) ^ "\n");
             match calledE with
                 (Lval(Var(fvi), NoOffset)) when (
