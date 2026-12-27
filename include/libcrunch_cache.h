@@ -106,11 +106,11 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_c
 }
 
 #define UNIQTYPE_QD_KIND(__t) \
-	((UNPACK_TYPE(__t))->un.info.kind)
+	((LIBCRUNCH_CACHE_UNPACK_TYPE(__t))->un.info.kind)
 #define UNIQTYPE_QD_RELATED0_T(__t) \
-	((UNPACK_TYPE(__t))->related[0].un.t.ptr)
+	((LIBCRUNCH_CACHE_UNPACK_TYPE(__t))->related[0].un.t.ptr)
 #define UNIQTYPE_QD_SIZE(__t) \
-	((UNPACK_TYPE(__t))->pos_maxoff)
+	((LIBCRUNCH_CACHE_UNPACK_TYPE(__t))->pos_maxoff)
 #define UNIQTYPE_QD_ARRAY_ELEMENT_TYPE(t) \
 	(UNIQTYPE_QD_RELATED0_T(t))
 #define UNIQTYPE_QD_ARRAY_ELEMENT_SIZE(t) \
@@ -133,10 +133,10 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_c
  * When testing types we can do a match by "start",
  * or (stronger) by size,
  * or (stronger still) by type identity. */
-#define UNPACK_TYPE(__t) ((struct uniqtype *) (unsigned long) (__t))
-#define ENTRY_TYPE(__e) (UNPACK_TYPE((__e).t))
-#define DIFF(__e, __p) ((char*) (__p) - (char*) (__e).range_base)
-#define MODULUS(__e, __p) (DIFF(__e, __p) % (__e).period)
+#define LIBCRUNCH_CACHE_UNPACK_TYPE(__t) ((struct uniqtype *) (unsigned long) (__t))
+#define LIBCRUNCH_CACHE_ENTRY_TYPE(__e) (LIBCRUNCH_CACHE_UNPACK_TYPE((__e).t))
+#define LIBCRUNCH_CACHE_DIFF(__e, __p) ((char*) (__p) - (char*) (__e).range_base)
+#define LIBCRUNCH_CACHE_MODULUS(__e, __p) (LIBCRUNCH_CACHE_DIFF(__e, __p) % (__e).period)
 
 /* The query period (target type size) must match the range period.
  * If the range is a singleton, its period is the whole range's type's size.
@@ -145,41 +145,41 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_c
  * In the type-match case, we require offset to be 0 and t to be equal. */
 #define QUERY_START_MATCHES_TOPLEVEL_RANGE(__e, __p) ( \
 	(__e).period && \
-	(MODULUS((__e), (__p)) == 0))
+	(LIBCRUNCH_CACHE_MODULUS((__e), (__p)) == 0))
 #define QUERY_SIZE_MATCHES_TOPLEVEL_RANGE(__e, __p, __qp) ( \
 	QUERY_START_MATCHES_TOPLEVEL_RANGE((__e), (__p)) && \
 	((__qp) == (__e).period))
 #define QUERY_TYPE_MATCHES_TOPLEVEL_RANGE(__e, __p, __qt) ( \
 	QUERY_SIZE_MATCHES_TOPLEVEL_RANGE((__e), (__p), UNIQTYPE_QD_SIZE(__qt)) && \
-	(ENTRY_TYPE(__e) == (__qt)) && \
+	(LIBCRUNCH_CACHE_ENTRY_TYPE(__e) == (__qt)) && \
 	((__e).offset_to_t == 0) \
     )
 /* Now it's the offset range's period that must match the query period. */
 #define QUERY_START_MATCHES_OFFSET_RANGE_SINGLETON(__e, __p) ( \
-	(__e).period && (ENTRY_TYPE(__e)) && \
-	(MODULUS((__e), (__p)) == (__e).offset_to_t))
+	(__e).period && (LIBCRUNCH_CACHE_ENTRY_TYPE(__e)) && \
+	(LIBCRUNCH_CACHE_MODULUS((__e), (__p)) == (__e).offset_to_t))
 #define QUERY_SIZE_MATCHES_OFFSET_RANGE_SINGLETON(__e, __p, __qp) ( \
 	QUERY_START_MATCHES_OFFSET_RANGE_SINGLETON((__e), (__p)) && \
-	(UNIQTYPE_QD_SIZE(ENTRY_TYPE(__e)) == (__qp)))
+	(UNIQTYPE_QD_SIZE(LIBCRUNCH_CACHE_ENTRY_TYPE(__e)) == (__qp)))
 #define QUERY_TYPE_MATCHES_OFFSET_RANGE_SINGLETON(__e, __p, __qt) ( \
 	QUERY_SIZE_MATCHES_OFFSET_RANGE_SINGLETON((__e), (__p), UNIQTYPE_QD_SIZE(__qt)) && \
-	(__qt) == ENTRY_TYPE(__e))
+	(__qt) == LIBCRUNCH_CACHE_ENTRY_TYPE(__e))
 
 #define QUERY_START_MATCHES_OFFSET_RANGE_ARRAY(__e, __p) ( \
-		(__e).period && (ENTRY_TYPE(__e)) && \
-			UNIQTYPE_QD_IS_ARRAY( ENTRY_TYPE(__e) ) && \
-			(MODULUS((__e), (__p)) >= (__e).offset_to_t) && \
-			(MODULUS((__e), (__p)) - (__e).offset_to_t < UNIQTYPE_QD_SIZE( ENTRY_TYPE(__e) )) && \
-			((MODULUS((__e), (__p)) - (__e).offset_to_t) % \
-				UNIQTYPE_QD_ARRAY_ELEMENT_SIZE( ENTRY_TYPE(__e) ) == 0 \
+		(__e).period && (LIBCRUNCH_CACHE_ENTRY_TYPE(__e)) && \
+			UNIQTYPE_QD_IS_ARRAY( LIBCRUNCH_CACHE_ENTRY_TYPE(__e) ) && \
+			(LIBCRUNCH_CACHE_MODULUS((__e), (__p)) >= (__e).offset_to_t) && \
+			(LIBCRUNCH_CACHE_MODULUS((__e), (__p)) - (__e).offset_to_t < UNIQTYPE_QD_SIZE( LIBCRUNCH_CACHE_ENTRY_TYPE(__e) )) && \
+			((LIBCRUNCH_CACHE_MODULUS((__e), (__p)) - (__e).offset_to_t) % \
+				UNIQTYPE_QD_ARRAY_ELEMENT_SIZE( LIBCRUNCH_CACHE_ENTRY_TYPE(__e) ) == 0 \
 				/* (modulus - offset) is a multiple of element size */) \
 	)
 #define QUERY_SIZE_MATCHES_OFFSET_RANGE_ARRAY(__e, __p, __qp) ( \
 	QUERY_START_MATCHES_OFFSET_RANGE_ARRAY((__e), (__p)) && \
-		((__qp) == UNIQTYPE_QD_ARRAY_ELEMENT_SIZE( ENTRY_TYPE(__e) )))
+		((__qp) == UNIQTYPE_QD_ARRAY_ELEMENT_SIZE( LIBCRUNCH_CACHE_ENTRY_TYPE(__e) )))
 #define QUERY_TYPE_MATCHES_OFFSET_RANGE_ARRAY(__e, __p, __qt) ( \
 	QUERY_SIZE_MATCHES_OFFSET_RANGE_ARRAY((__e), (__p), UNIQTYPE_QD_SIZE(__qt)) && \
-	UNIQTYPE_QD_ARRAY_ELEMENT_TYPE( ENTRY_TYPE(__e) ) == (__qt))
+	UNIQTYPE_QD_ARRAY_ELEMENT_TYPE( LIBCRUNCH_CACHE_ENTRY_TYPE(__e) ) == (__qt))
 
 extern inline
 struct __libcrunch_memrange_cache_entry_s *(__attribute__((always_inline,gnu_inline,used))
@@ -309,13 +309,13 @@ extern inline struct uniqtype *(__attribute__((always_inline,gnu_inline,used)) _
 					 * is zero and the type is nonnull. */
 					&& cache->entries[i].offset_to_t == 0)
 				{
-					retval = ENTRY_TYPE(cache->entries[i]);
+					retval = LIBCRUNCH_CACHE_ENTRY_TYPE(cache->entries[i]);
 					break;
 				}
 				else if (QUERY_START_MATCHES_OFFSET_RANGE_SINGLETON(cache->entries[i], obj))
 				{
 					/* Our type is the offset range type */
-					retval = ENTRY_TYPE(cache->entries[i]);
+					retval = LIBCRUNCH_CACHE_ENTRY_TYPE(cache->entries[i]);
 					break;
 				}
 				else if (QUERY_START_MATCHES_OFFSET_RANGE_ARRAY(cache->entries[i], obj))
@@ -373,6 +373,7 @@ extern inline void
 		.offset_to_t = offset_to_t,
 		.t = (unsigned long) t
 	};
+	if (!c->max_pos) return;
 	__libcrunch_check_cache_sanity(c);
 	assert(!period || ((unsigned long) range_limit - (unsigned long) range_base) % period == 0);
 	if (c->validity & (1u<<(pos-1))) __libcrunch_trace_cache_eviction(&c->entries[pos], &new_c);

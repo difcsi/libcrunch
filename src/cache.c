@@ -50,9 +50,9 @@ void __libcrunch_trace_cache_eviction_ool(struct __libcrunch_memrange_cache_entr
 	fprintf(stderr, "Evicting memrange %p-%p (size %ld; has type %s at offset %u) "
 		"in favour of %p-%p (size %ld; has type %s at offset %u)\n",
 		old->range_base, old->range_limit, (long) ((char*) old->range_limit - (char*) old->range_base),
-			old->t ? NAME_FOR_UNIQTYPE(ENTRY_TYPE(*old)) : "(none)", old->offset_to_t,
+			old->t ? NAME_FOR_UNIQTYPE(LIBCRUNCH_CACHE_ENTRY_TYPE(*old)) : "(none)", old->offset_to_t,
 		new_c->range_base, new_c->range_limit, (long) ((char*) new_c->range_limit - (char*) new_c->range_base),
-			new_c->t ? NAME_FOR_UNIQTYPE(ENTRY_TYPE(*new_c)) : "(none)", new_c->offset_to_t
+			new_c->t ? NAME_FOR_UNIQTYPE(LIBCRUNCH_CACHE_ENTRY_TYPE(*new_c)) : "(none)", new_c->offset_to_t
 	);
 }
 #endif

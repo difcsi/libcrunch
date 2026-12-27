@@ -939,7 +939,7 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 		 * range_base + (diff-rounded-down-to-range-period) + offset_to_t,
 		 * the same + size of array */
 		unsigned long base = (unsigned long) hit->range_base +
-				( /* round down */ hit->period * ((DIFF(*hit, ptr)) / hit->period)) +
+				( /* round down */ hit->period * ((LIBCRUNCH_CACHE_DIFF(*hit, ptr)) / hit->period)) +
 				hit->offset_to_t;
 		return __make_bounds(base, base + UNIQTYPE_QD_SIZE(hit->t));
 	}
