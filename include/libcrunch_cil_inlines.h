@@ -955,6 +955,7 @@ extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool)(const voi
  * works on static objects -- it is unaffected by changes in the global state. 
  * FIXME: this isn't really true if we get into loading/unloading shared objs! */
 extern __libcrunch_bounds_t (__attribute__((const)) __fetch_bounds_ool_via_dladdr)(const void *ptr, const void *derived_ptr, struct uniqtype *t);
+extern __libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t);
 #ifdef LIBCRUNCH_NO_POINTER_TYPE_INFO
 #define __fetch_bounds_ool_to_use __fetch_bounds_ool_via_dladdr
 #else
@@ -1532,6 +1533,18 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 		if (__libcrunch_bounds_invalid(bounds, ptr)) __builtin_unreachable();
 	}
 	return bounds;
+}
+
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __fetch_bounds_after_cast)(const void **p_ptr, _Bool fetch_now, struct uniqtype *t);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __fetch_bounds_after_cast)(const void **p_ptr, _Bool fetch_now, struct uniqtype *t)
+{
+#if defined(LIBCRUNCH_USING_TRAP_PTRS) && defined(LIBCRUNCH_CHECK_DERIVE) && !defined(LIBCRUNCH_NO_POINTER_TYPE_INFO)
+	if (unlikely(__libcrunch_ptr_trap_bits(*p_ptr) == LIBCRUNCH_TRAP_ONE_PAST))
+	{
+		return __fetch_bounds_after_one_past_cast(p_ptr, t);
+	}
+#endif
+	return fetch_now ? __fetch_bounds_full(*p_ptr, *p_ptr, (void **) 0, t) : __libcrunch_make_invalid_bounds(*p_ptr);
 }
 
 /* HACK about volatile: see softbound-heap test case. */

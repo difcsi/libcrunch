@@ -2895,6 +2895,46 @@ __libcrunch_bounds_t
 	return __fetch_bounds_internal(ptr, derived_ptr, t);
 }
 
+static _Bool found_type(__libcrunch_bounds_t bounds, const struct uniqtype *t)
+{
+	return __libcrunch_get_size(bounds, NULL) > 1 || t->pos_maxoff == 1;
+}
+
+__libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t);
+__libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t)
+{
+	unsigned long ptr = __libcrunch_detrap(*p_ptr);
+	if (!t)
+	{
+		*p_ptr = (const void *) ptr;
+		return __fetch_bounds_ool(*p_ptr, *p_ptr, t);
+	}
+	if (t->pos_maxoff == 0 || t->pos_maxoff == UNIQTYPE_POS_MAXOFF_UNBOUNDED)
+	{
+		return __fetch_bounds_ool(*p_ptr, *p_ptr, t);
+	}
+	const void *last_byte = (const void *) (ptr - 1);
+	__libcrunch_bounds_t whole = __fetch_bounds_ool(last_byte, last_byte, pointer_to___uniqtype__signed_char);
+	unsigned long limit = (unsigned long) __libcrunch_get_limit(whole, last_byte);
+	if (ptr >= limit)
+	{
+		return is_char_type(t) ? whole : __fetch_bounds_ool(*p_ptr, *p_ptr, t);
+	}
+	*p_ptr = (const void *) ptr;
+	if (is_char_type(t)) return whole;
+	unsigned long base = ptr;
+	const void *before_ptr = (const void *) (ptr - t->pos_maxoff);
+	__libcrunch_bounds_t before = __fetch_bounds_ool(before_ptr, before_ptr, t);
+	if (found_type(before, t) && (unsigned long) __libcrunch_get_limit(before, before_ptr) >= ptr
+		&& __libcrunch_get_base(before, before_ptr) >= __libcrunch_get_base(whole, last_byte))
+	{
+		base = (unsigned long) __libcrunch_get_base(before, before_ptr);
+	}
+	__libcrunch_bounds_t after = __fetch_bounds_ool((const void *) ptr, (const void *) ptr, t);
+	if (found_type(after, t) && (unsigned long) __libcrunch_get_limit(after, (const void *) ptr) < limit) limit = (unsigned long) __libcrunch_get_limit(after, (const void *) ptr);
+	return __make_bounds(base, limit);
+}
+
 /* Use this naive libdl-based version */
 __libcrunch_bounds_t 
 (__attribute__((const)) __fetch_bounds_ool_via_dladdr)

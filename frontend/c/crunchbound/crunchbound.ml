@@ -87,7 +87,8 @@ type helperFunctionsRecord = {
  mutable primarySecondaryDeriveTransition : fundec;
  mutable primarySecondaryDerefTransition : fundec;
  mutable checkDeref: fundec;
- mutable checkDerivePtrToContainer : fundec
+ mutable checkDerivePtrToContainer : fundec;
+ mutable fetchBoundsAfterCast : fundec
 }
 
 let stringStartsWith s pref = 
@@ -1514,26 +1515,22 @@ let hoistCast exprTmpVar enclosingFile enclosingFunction helperFunctions uniqtyp
              *)
             [
                 Set( (Var(exprTmpVar), NoOffset), castExp, loc, loc );
-                if pointeeIsIncomplete castExp enclosingFile
-                    || castInvalidatesBounds castFromExp (Cil.typeOf castExp) enclosingFile then
+                if pointeeIsIncomplete castExp enclosingFile then
                 Call( Some(Var(exprTmpBoundsVar), NoOffset),
                                (Lval(Var(helperFunctions.makeInvalidBounds.svar),NoOffset)),
                                [ (Lval(Var(exprTmpVar), NoOffset)) ],
                                loc, loc
                         )
                 else
+                let pointerToTmp = CastE(Explicit, voidConstPtrPtrType, mkAddrOf (Var(exprTmpVar), NoOffset))
+                in
+                let pointeeUniqtype = pointeeUniqtypeGlobalPtr castExp enclosingFile uniqtypeGlobals
+                in
+                let fetchNow = if castInvalidatesBounds castFromExp (Cil.typeOf castExp) enclosingFile then zero else one
+                in
                 Call( Some(Var(exprTmpBoundsVar), NoOffset),
-                               (Lval(Var(helperFunctions.fetchBoundsFull.svar),NoOffset)),
-                               [
-                                   (*  const void *ptr *)
-                                   (Lval(Var(exprTmpVar), NoOffset));
-                                   (* derived_ptr is the same *)
-                                   (Lval(Var(exprTmpVar), NoOffset));
-                                   (* where did we load it from? *)
-                                   CastE(Explicit, voidPtrPtrType, nullPtr);
-                                   (* what's the type we're asking about? *)
-                                   pointeeUniqtypeGlobalPtr castExp enclosingFile uniqtypeGlobals
-                               ],
+                               (Lval(Var(helperFunctions.fetchBoundsAfterCast.svar),NoOffset)),
+                               [ pointerToTmp; fetchNow; pointeeUniqtype ],
                                loc, loc
                         )
             ]
@@ -1697,6 +1694,7 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
      primarySecondaryDerefTransition = emptyFunction "__primary_secondary_deref_transition";
      checkDeref = emptyFunction "__check_deref";
      checkDerivePtrToContainer = emptyFunction "__check_derive_ptr_to_container";
+     fetchBoundsAfterCast = emptyFunction "__fetch_bounds_after_cast";
   }
   
   initializer
@@ -1958,6 +1956,14 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
                                    ("derivedfrom_bounds", boundsPtrType, []); 
                                    ("t", uniqtypePtrType, []); 
                                    ("t_sz", ulongType, [])
+                                 ], 
+                            false, []))
+    ;
+    helperFunctions.fetchBoundsAfterCast <- findOrCreateExternalFunctionInFile
+                            enclosingFile "__fetch_bounds_after_cast" (TFun(boundsType, 
+                            Some [ ("p_ptr", voidConstPtrPtrType, []);
+                                   ("fetch_now", boolType, []);
+                                   ("t", uniqtypePtrType, [])
                                  ], 
                             false, []))
 
