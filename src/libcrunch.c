@@ -790,7 +790,7 @@ void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bou
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t)
 {
 	const void *ptr = (const void *) ptrval;
-	if (!t || __libcrunch_is_trap_ptr(ptr)) return;
+	if (!t || t->pos_maxoff == 0 || __libcrunch_is_trap_ptr(ptr)) return;
 	if (is_char_type(t)) return;
 	/* Never cache invalid bounds or max bounds. */
 	if (__libcrunch_bounds_invalid(ptr_bounds, ptr)) return;
@@ -2956,7 +2956,7 @@ static __libcrunch_bounds_t fetch_bounds(const void *ptr, const void *derived_pt
 		if (hit && hit->period == 1) return __make_bounds(
 			(unsigned long) hit->range_base, (unsigned long) hit->range_limit);
 	}
-	else
+	else if (t->pos_maxoff != 0)
 	{
 		__libcrunch_bounds_t from_cache = __fetch_bounds_from_cache(
 				ptr, derived_ptr, t, t->pos_maxoff
