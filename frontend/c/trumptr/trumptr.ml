@@ -1061,6 +1061,7 @@ class trumPtrFunVisitor = fun fl -> object
       in 
       if startswith f.svar.vname "__liballocs_" 
           || stringEndsWith f.svar.vdecl.file "libcrunch_cil_inlines.h"
+          || stringEndsWith f.svar.vdecl.file "libcrunch_cache.h"
           || stringEndsWith f.svar.vdecl.file "malloc-meta.h"
           then SkipChildren
       else
