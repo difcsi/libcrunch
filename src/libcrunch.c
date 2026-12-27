@@ -963,8 +963,8 @@ static inline unsigned chain_cache_toplevel(
 	}
 	// didn't find an array; or we may be a top-level object. Just cache that object
 	cache_is_a(/* range_base */ (char*) cur_u_addr,
-		/* range_limit */ (char*) cur_u + cur_u->pos_maxoff,
-		/* period */ nocache_args->test_type->pos_maxoff,
+		/* range_limit */ (char*) cur_u_addr + cur_u->pos_maxoff,
+		/* period */ cur_u->pos_maxoff,
 		/* offset_to_a_t */ initial_u_addr - cur_u_addr,
 		/* t */ nocache_args->test_type,
 		/* depth */ 1 /* HACK FIXME */);
