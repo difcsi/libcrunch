@@ -817,22 +817,28 @@ static void report_failure(const void *site,
 static void cache_bounds(const void *range_base, const void *range_limit, unsigned period,
 	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
+	__liballocs_lock();
 	__libcrunch_cache_with_type(&__libcrunch_ool_cache,
 		range_base, range_limit, period, offset_to_t, t, depth);
+	__liballocs_unlock();
 }
 static void cache_is_a(const void *range_base, const void *range_limit, unsigned period,
 	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
+	__liballocs_lock();
 	__libcrunch_cache_with_type(&__libcrunch_ool_cache,
 		range_base, range_limit, period, offset_to_t, t, depth);
+	__liballocs_unlock();
 }
 static void cache_fake_bounds(const void *range_base, const void *range_limit, unsigned period,
 	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
 	debug_println(1, "Creating fake bounds %p-%p", range_base, range_limit);
+	__liballocs_lock();
 	__libcrunch_cache_with_type(&__libcrunch_fake_bounds_cache,
 		range_base, range_limit, period,
 		0, t, depth);
+	__liballocs_unlock();
 }
 
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);

@@ -23,24 +23,44 @@ struct __libcrunch_memrange_cache /* __thread */ __libcrunch_fake_bounds_cache =
 	.next_victim = 1
 };
 
+void __liballocs_lock(void);
+void __liballocs_unlock(void);
+
+static inline _Bool should_uncache(struct __libcrunch_memrange_cache *cache, unsigned i,
+	const void *allocptr, unsigned long size)
+{
+	return (cache->validity & (1u << (i-1)))
+		&& (char*) cache->entries[i].range_limit > (char*) allocptr
+		&& (char*) cache->entries[i].range_base < (char*) allocptr + size;
+}
+
+static _Bool any_overlapping(struct __libcrunch_memrange_cache *cache,
+	const void *allocptr, unsigned long size)
+{
+	for (unsigned i = 1; i <= cache->max_pos; ++i)
+	{
+		if (should_uncache(cache, i, allocptr, size)) return 1;
+	}
+	return 0;
+}
+
 static void uncache_overlapping(struct __libcrunch_memrange_cache *cache,
 	const void *allocptr, unsigned long size)
 {
 	for (unsigned i = 1; i <= cache->max_pos; ++i)
 	{
-		if ((cache->validity & (1u << (i-1)))
-			&& (char*) cache->entries[i].range_limit > (char*) allocptr
-			&& (char*) cache->entries[i].range_base < (char*) allocptr + size)
-		{
-			__libcrunch_cache_invalidate(cache, i);
-		}
+		if (should_uncache(cache, i, allocptr, size)) __libcrunch_cache_invalidate(cache, i);
 	}
 }
 
 void __libcrunch_uncache_all(const void *allocptr, unsigned long size)
 {
+	if (!any_overlapping(&__libcrunch_ool_cache, allocptr, size)
+		&& !any_overlapping(&__libcrunch_fake_bounds_cache, allocptr, size)) return;
+	__liballocs_lock();
 	uncache_overlapping(&__libcrunch_ool_cache, allocptr, size);
 	uncache_overlapping(&__libcrunch_fake_bounds_cache, allocptr, size);
+	__liballocs_unlock();
 }
 
 #ifdef LIBALLOCS_TRACE_CACHE_EVICTION
