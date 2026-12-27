@@ -24,6 +24,7 @@
 #endif
 #include <errno.h>
 #include "relf.h"
+#include "instr.h"
 #include "libcrunch.h"
 #include "libcrunch_private.h"
 
@@ -48,37 +49,6 @@ int __libcrunch_get_errno(void) // for debugging
 {
 	return errno;
 }
-
-/* from libsystrap */
-int enumerate_operands(unsigned const char *ins, unsigned const char *end,
-	void *mcontext,
-	void (*saw_operand)(int /*type*/, unsigned int /*bytes*/, uint32_t */*val*/,
-		unsigned long */*p_reg*/, int */*p_mem_seg*/, unsigned long */*p_mem_off*/,
-		int */*p_fromreg1*/, int */*p_fromreg2*/, void */*arg*/),
-	void *arg
-	) __attribute__((weak));
-void raw_exit(int) __attribute__((noreturn));
-/* argh: more from libsystrap, also stolen from libdwarfpp */
-enum dwarf_regs_x86_64
-{
-	DWARF_X86_64_RAX     = 0,
-	DWARF_X86_64_RDX     = 1,
-	DWARF_X86_64_RCX     = 2,
-	DWARF_X86_64_RBX     = 3,
-	DWARF_X86_64_RSI     = 4,
-	DWARF_X86_64_RDI     = 5,
-	DWARF_X86_64_RBP     = 6,
-	DWARF_X86_64_RSP     = 7,
-	DWARF_X86_64_R8      = 8,
-	DWARF_X86_64_R9      = 9,
-	DWARF_X86_64_R10     = 10,
-	DWARF_X86_64_R11     = 11,
-	DWARF_X86_64_R12     = 12,
-	DWARF_X86_64_R13     = 13,
-	DWARF_X86_64_R14     = 14,
-	DWARF_X86_64_R15     = 15,
-	DWARF_X86_64_RIP     = 16
-};
 
 #ifndef MIN
 #define MIN(x, y) (((x) < (y)) ? (x) : (y))
@@ -422,51 +392,41 @@ void try_register_fixup(int regnum, mcontext_t *p_mcontext)
 		CASE(rdx, RDX)
 		CASE(rsi, RSI)
 		CASE(rdi, RDI)
+		CASE(rsp, RSP)
 		CASE(rip, RIP)
-		case -1:
 		default:
-			MSGLIT("register mapping error");
+			MSGLIT("register mapping error\n");
 			return;
 	}
 	#undef CASE
 	
-	if (!p_savedval)
-	{
-		MSGLIT("register lookup error");
-		return;
-	}
-	
-	MSGLIT("register ");
-	MSGSHORT(regnum);
-	MSGLIT(" contents 0x");
-	MSGADDR(*p_savedval);
-	MSGLIT(" are ");
 	switch (*p_savedval >> LIBCRUNCH_TRAP_TAG_SHIFT) // FIXME: high addrs need handling
 	{
-		case 1: // one-past
+		case LIBCRUNCH_TRAP_ONE_PAST:
 			kindstr = "one-past";
-			goto report;
-		case 2: // one-prev
-			kindstr = "one-before";
-			goto report;
-		case 3: // invalid
-			kindstr = "type-invalid";
-			goto report;
-		default: // not one of ours
-			MSGLIT("not a trap pointer\n");
-			return;
-		report:
-			MSGLIT(" a ");
-			MSGBUF(kindstr);
-			const int shiftamount = 8*sizeof(uintptr_t) - LIBCRUNCH_TRAP_TAG_SHIFT;
-			*p_savedval = (*p_savedval << shiftamount) >> shiftamount;
-			MSGLIT(" trap pointer\n");
-			MSGLIT("Attempting resume following de-trap; new value is ");
-			MSGADDR(*p_savedval);
-			MSGLIT("\n");
-			did_fixup = 1;
 			break;
+		case LIBCRUNCH_TRAP_ONE_BEFORE:
+			kindstr = "one-before";
+			break;
+		case LIBCRUNCH_TRAP_INVALID:
+			kindstr = "out-of-bounds";
+			break;
+		default: // not one of ours
+			return;
 	}
+	MSGLIT("*** libcrunch caught segmentation fault at 0x");
+	MSGADDR(p_mcontext->gregs[REG_RIP]);
+	MSGLIT(": register ");
+	MSGSHORT(regnum);
+	MSGLIT(" holds a trapped ");
+	MSGBUF(kindstr);
+	MSGLIT(" pointer 0x");
+	MSGADDR(*p_savedval);
+	*p_savedval = __libcrunch_detrap((const void *) *p_savedval);
+	MSGLIT("; resuming with 0x");
+	MSGADDR(*p_savedval);
+	MSGLIT("\n");
+	did_fixup = 1;
 }
 
 static void saw_operand_cb(int type, unsigned int bytes, uint32_t *val,
@@ -475,66 +435,38 @@ static void saw_operand_cb(int type, unsigned int bytes, uint32_t *val,
 		void *arg)
 {
 	mcontext_t *p_mcontext = (mcontext_t *) arg;
-	int dummy_ret;
-	char dummy_char;
 	
-	if (type != 1 /* OP_mem */) return;
-	
-
 	/* All the operands we're interested in are memory operands.
 	 * BUT we have to know how they were encoded in the instruction! */
-
-	MSGLIT("*** memory operand was computed from ");
-	if (!p_fromreg1 && !p_fromreg2)
-	{
-		MSGLIT("unknown values\n");
-		return;
-	}
-	if (p_fromreg1)
-	{
-		if (*p_fromreg1 == -1)
-		{
-			MSGLIT("unknown register");
-		}
-		else
-		{
-			MSGLIT("register ");
-			MSGSHORT((short) *p_fromreg1);
-		}
-		if (p_fromreg2) MSGLIT(" and ");
-	}
-	if (p_fromreg2)
-	{
-		if (*p_fromreg2 == -1)
-		{
-			MSGLIT("unknown register\n");
-		}
-		else
-		{
-			MSGLIT("register ");
-			MSGSHORT((short) *p_fromreg2);
-			MSGLIT("\n");
-		}
-	}
+	if (type != 1 /* OP_mem */) return;
 	
 	if (p_fromreg1 && *p_fromreg1 != -1) try_register_fixup(*p_fromreg1, p_mcontext);
 	if (p_fromreg2 && *p_fromreg2 != -1) try_register_fixup(*p_fromreg2, p_mcontext);
 }
 
-static void handle_sigbus(int signum, siginfo_t *info, void *ucontext_as_void)
+static struct sigaction old_segv_action;
+static struct sigaction old_bus_action;
+
+static void do_old_action(struct sigaction *old, int signum, siginfo_t *info, void *ucontext)
 {
-	int dummy_ret;
-	MSGLIT("*** libcrunch caught SIGBUS; sleeping for 10 seconds");
-	sleep(10);
-	raw_exit(128 + SIGBUS);
+	_Bool was_sent = info->si_code <= 0;
+	if (old->sa_handler != SIG_DFL && old->sa_handler != SIG_IGN)
+	{
+		void (*handler)(int, siginfo_t *, void *) = old->sa_sigaction;
+		if (old->sa_flags & SA_RESETHAND) old->sa_handler = SIG_DFL;
+		handler(signum, info, ucontext);
+		return;
+	}
+	if (old->sa_handler == SIG_IGN && was_sent) return;
+	/* A fault happens again when we return. */
+	struct sigaction default_action = { .sa_handler = SIG_DFL };
+	sigaction(signum, &default_action, NULL);
+	if (was_sent) raise(signum);
 }
 
-static void handle_sigsegv(int signum, siginfo_t *info, void *ucontext_as_void)
+static void handle_fault(int signum, siginfo_t *info, void *ucontext_as_void)
 {
-	//unsigned long *frame_base = __builtin_frame_address(0);
-	//struct ibcs_sigframe *p_frame = (struct ibcs_sigframe *) (frame_base + 1);
-	
-	/* If we got a segfault at an address that looks like a trap pointer, then
+	/* If we got a fault at an address that looks like a trap pointer, then
 	 * we have a few things to do.
 	 * 
 	 * Firstly, if it's trapped with the invalid-type tag, 
@@ -552,49 +484,45 @@ static void handle_sigsegv(int signum, siginfo_t *info, void *ucontext_as_void)
 	 * can't allow this. So print a warning and (possibly) continue.
 	 */
 	
-	// void *faulting_access_location = info->si_addr;
-	/* Unbelievably, we can't seem to get the access location on Linux (si_addr
-	 * is zero, and is possibly not it anyway). So scan *all* operands for
+	/* A trap pointer isn't a canonical address, so what we get is a general protection fault,
+	 * or a stack fault (SIGBUS) if the base register is rbp or rsp. For these, Linux gives
+	 * no access location (si_addr). So scan *all* operands for
 	 * trap-pointer values. This is prone to false positives! We should really
 	 * check the opcode that the operand really is being used as a pointer. */
 	ucontext_t *ucontext = (ucontext_t *) ucontext_as_void;
-	void *faulting_code_address = (void*) ucontext->uc_mcontext.gregs[REG_RIP];
-	
-	int dummy_ret;
-	MSGLIT("*** libcrunch caught segmentation fault\n");
+	unsigned long faulting_code_address = ucontext->uc_mcontext.gregs[REG_RIP];
 	
 	/* How do we make execution continue? Need to decode the instruction
 	 * (to restart with a correct pointer)
 	 * or emulate the access (no need to restart; but slower).
 	 * We can ask libsystrap to decode the instruction operands for us. */
+	int saved_errno = errno;
 	did_fixup = 0;
-	if (!&enumerate_operands) MSGLIT("*** libsystrap was built without an operand decoder, so cannot fix up trapped pointers\n");
-	else enumerate_operands((unsigned const char *) faulting_code_address, 
-		(unsigned const char *) faulting_code_address + 16,
-		&ucontext->uc_mcontext,
-		saw_operand_cb,
-		&ucontext->uc_mcontext);
+	if (info->si_code == SI_KERNEL && faulting_code_address < (1ul << LIBCRUNCH_TRAP_TAG_SHIFT))
+	{
+		enumerate_operands((unsigned const char *) faulting_code_address, 
+			(unsigned const char *) faulting_code_address + 16,
+			&ucontext->uc_mcontext,
+			saw_operand_cb,
+			&ucontext->uc_mcontext);
+	}
 	
 	/* If we fixed something up, we can try resuming execution.
-	 * Otherwise, there's no point. */
-	if (did_fixup)
-	{
-		/* okay, resume */
-		++__libcrunch_fault_handler_fixups;
-		did_fixup = 0;
-		return;
-	}
-	MSGLIT("*** libcrunch did not recover from segmentation fault, so terminating program\n");
-	raw_exit(128 + SIGSEGV);
+	 * Otherwise, the fault isn't ours. */
+	errno = saved_errno;
+	if (did_fixup) ++__libcrunch_fault_handler_fixups;
+	else do_old_action(signum == SIGBUS ? &old_bus_action : &old_segv_action, signum, info, ucontext);
 }
 
-static void install_segv_handler(void)
+static void install_fault_handler(int signum, struct sigaction *old)
 {
+	sigaction(signum, NULL, old);
 	struct sigaction new_action = {
-		.sa_sigaction = handle_sigsegv,
-		.sa_flags = SA_SIGINFO
+		.sa_sigaction = handle_fault,
+		.sa_mask = old->sa_mask,
+		.sa_flags = SA_SIGINFO | (old->sa_flags & (SA_ONSTACK|SA_NODEFER|SA_RESTART))
 	};
-	sigaction(SIGSEGV, &new_action, NULL);
+	sigaction(signum, &new_action, NULL);
 }
 
 static void early_init(void) __attribute__((constructor(101)));
@@ -730,8 +658,9 @@ int __libcrunch_global_init(void)
 		}
 	}
 
-	// we need a segv handler to handle uses of trapped pointers
-	install_segv_handler();
+	// we need fault handlers to handle uses of trapped pointers
+	install_fault_handler(SIGSEGV, &old_segv_action);
+	install_fault_handler(SIGBUS, &old_bus_action);
 	
 	// for sane memory usage measurement, consider referencedness to start now
 	clear_mem_refbits();
