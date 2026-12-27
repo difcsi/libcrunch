@@ -1027,8 +1027,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __primary_ch
 	}
 	else if (addr - like_trapped_base == size)
 	{
-		// FIXME: needs to be "re-trap", i.e. no-op if derived was already trapped
-		*p_derived = __libcrunch_trap(*p_derived, LIBCRUNCH_TRAP_ONE_PAST); // TODO: try with conditional trap
+		*p_derived = (const void *) __libcrunch_retrap(*p_derived, LIBCRUNCH_TRAP_ONE_PAST); // TODO: try with conditional trap
 		success = 1;
 	}
 	else success = 0;
@@ -1205,7 +1204,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 		warnx_pure("Created one-past pointer at %p: %p (base %p, size %lu)", 
 			__libcrunch_get_pc(), (void*) addr, (void*) base, (unsigned long) size);
 #endif
-		*p_derived = __libcrunch_trap(*p_derived, LIBCRUNCH_TRAP_ONE_PAST);
+		*p_derived = __libcrunch_trap((const void *) addr, LIBCRUNCH_TRAP_ONE_PAST);
 		return 1;
 	}
 #endif
@@ -1218,7 +1217,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 #if defined(LIBCRUNCH_ABORT_ON_INVALID_DERIVE)
 	abort();
 #elif defined(LIBCRUNCH_USING_TRAP_PTRS)
-	*p_derived = __libcrunch_trap(*p_derived, LIBCRUNCH_TRAP_INVALID);
+	*p_derived = __libcrunch_trap((const void *) addr, LIBCRUNCH_TRAP_INVALID);
 #else
 	
 #endif
