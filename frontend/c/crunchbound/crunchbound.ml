@@ -89,6 +89,7 @@ type helperFunctionsRecord = {
  mutable checkDeref: fundec;
  mutable checkDerivePtrToContainer : fundec;
  mutable fetchBoundsAfterCast : fundec;
+ mutable fetchBoundsOolAfterCast : fundec;
  mutable fetchBoundsAfterArithmetic : fundec
 }
 
@@ -1729,6 +1730,7 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
      checkDeref = emptyFunction "__check_deref";
      checkDerivePtrToContainer = emptyFunction "__check_derive_ptr_to_container";
      fetchBoundsAfterCast = emptyFunction "__fetch_bounds_after_cast";
+     fetchBoundsOolAfterCast = emptyFunction "__fetch_bounds_ool_after_cast";
      fetchBoundsAfterArithmetic = emptyFunction "__fetch_bounds_after_arithmetic";
   }
   
@@ -2002,6 +2004,13 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
                                  ], 
                             false, []))
     ;
+    helperFunctions.fetchBoundsOolAfterCast <- findOrCreateExternalFunctionInFile
+                            enclosingFile "__fetch_bounds_ool_after_cast" (TFun(boundsType, 
+                            Some [ ("ptr", voidConstPtrType, []);
+                                   ("t", uniqtypePtrType, [])
+                                 ], 
+                            false, []))
+    ;
     helperFunctions.fetchBoundsAfterArithmetic <- findOrCreateExternalFunctionInFile
                             enclosingFile "__fetch_bounds_after_arithmetic" (TFun(boundsType, 
                             Some [ ("p_ptr", voidConstPtrPtrType, []);
@@ -2199,6 +2208,19 @@ let makeShadowBoundsInitializerCalls helperFunctions enclosingFunc initializerLo
                    initializerLocation, initializerLocation
                  )
                  else
+                 let rec withoutArithmetic e = match e with
+                     BinOp((PlusPI | IndexPI | MinusPI), subE, _, _) -> withoutArithmetic subE
+                   | _ -> e
+                 in
+                 match withoutArithmetic initializationValExpr with
+                 CastE(_, _, castFromExp) as castExp
+                   when not !noObjectTypeInfo && isPointerType (Cil.typeOf castFromExp) ->
+                 Call( Some(Var(bTemp), NoOffset),
+                   (Lval(Var(helperFunctions.fetchBoundsOolAfterCast.svar),NoOffset)),
+                   [ castExp; pointeeUniqtypeGlobalPtr initializationValExpr wholeFile uniqtypeGlobals ],
+                   initializerLocation, initializerLocation
+                 )
+                 | _ ->
                  Call( Some(Var(bTemp), NoOffset),
                    (Lval(Var(helperFunctions.fetchBoundsOol.svar),NoOffset)),
                    [
