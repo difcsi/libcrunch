@@ -159,7 +159,18 @@ checkalltests: $(patsubst %,checkrun-%,$(fccases))
 .PRECIOUS: $(patsubst %,%/$(FRONTEND)+$(CONFIG)/check-stamp,$(fccases))
 
 # List of everything which, if changed, should prompt re-running tests.
-RERUN_TESTS_ON_CHANGE := $(LIBCRUNCH) $(shell find $(dir $(THIS_MAKEFILE))/../frontend | grep '\.cmxs$$' )
+RERUN_TESTS_ON_CHANGE := $(sort $(LIBCRUNCH) $(shell find $(dir $(THIS_MAKEFILE))/../frontend | grep '\.cmxs$$' ) \
+	$(srcroot)/lib/libcrunch_stubs.so \
+	$(wildcard $(srcroot)/include/*.h $(srcroot)/frontend/$(FRONTEND)/bin/* $(srcroot)/frontend/$(FRONTEND)/lib/bounds-*) \
+	$(LIBALLOCS)/lib/liballocs_preload.so $(LIBALLOCS)/lib/allocsld.so $(XWRAP_LDPLUGIN) \
+	$(foreach p,cilallocs dumpallocs monalloca,$(LIBALLOCS)/tools/lang/c/$(p)/$(p).cmxs) \
+	$(wildcard $(LIBALLOCS)/include/*.h $(LIBALLOCS)/lib/*.o $(LIBALLOCSTOOL)/include/*.h \
+		$(LIBRUNT)/include/*.h $(LIBMALLOCHOOKS)/include/*.h $(LIBMALLOCHOOKS)/src/*.c) \
+	$(shell find $(LIBALLOCS)/tools -type f ! -name '*.o' ! -name '*.pyc') \
+	$(shell find $(LIBALLOCSTOOL) -type f -name '*.so.*') \
+	$(shell find -L $(LIBALLOCS)/contrib/cil/_build/install/default/bin -type f))
+$(RERUN_TESTS_ON_CHANGE):
+	@echo "missing: $@" 1>&2; false
 
 NLINES := 30
 
