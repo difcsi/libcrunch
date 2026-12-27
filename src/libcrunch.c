@@ -853,6 +853,7 @@ void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bou
 	/* We ensure in crunchbound.ml that ptr is never trapped.
 	 * It follows that it might be pointing one-past-the-end... FIXME: do we deal with that? */
 	const void *ptr = (const void *) ptrval;
+	if (!t) return;
 	/* Never cache invalid bounds or max bounds. */
 	if (__libcrunch_bounds_invalid(ptr_bounds, ptr)) return;
 	if (__libcrunch_get_limit(ptr_bounds, ptr) == (void*) -1) return;
@@ -2835,6 +2836,7 @@ __libcrunch_bounds_t
 (const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
 	++__libcrunch_fetch_bounds_called; // TEMP
+	if (!t) return __libcrunch_max_bounds(ptr);
 	/* If we have one-past pointers, pretend we're asking for one before.
 	 * FIXME: why not blanket-detrap? why just one-past? */
 	if (__libcrunch_ptr_trap_bits(ptr) == LIBCRUNCH_TRAP_ONE_PAST)
@@ -2865,11 +2867,11 @@ __libcrunch_bounds_t
 	 * FIXME: why not blanket-detrap? why just one-past? */
 	if (__libcrunch_ptr_trap_bits(ptr) == LIBCRUNCH_TRAP_ONE_PAST)
 	{
-		ptr = (void*) __libcrunch_detrap((char*) ptr - t->pos_maxoff);
+		ptr = (void*) __libcrunch_detrap((char*) ptr - (t ? t->pos_maxoff : 1));
 	}
 	if (__libcrunch_ptr_trap_bits(derived_ptr) == LIBCRUNCH_TRAP_ONE_PAST)
 	{
-		derived_ptr = (void*) __libcrunch_detrap((char*) derived_ptr - t->pos_maxoff);
+		derived_ptr = (void*) __libcrunch_detrap((char*) derived_ptr - (t ? t->pos_maxoff : 1));
 	}
 	Dl_info i = dladdr_with_cache(ptr);
 	if (i.dli_fname && i.dli_sname)

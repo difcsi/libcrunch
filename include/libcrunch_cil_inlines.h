@@ -1534,7 +1534,7 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_full)(const void *ptr, const void *derived, void **loaded_from, struct uniqtype *t)
 {
 	if (!ptr) return __libcrunch_make_invalid_bounds(derived);
-	if (!t) return __libcrunch_make_invalid_bounds(derived);
+	if (!t) return __libcrunch_max_bounds(derived);
 	__libcrunch_bounds_t bounds = __fetch_bounds_inl(ptr, loaded_from, t);
 	if (unlikely(__libcrunch_bounds_invalid(bounds, ptr)))
 	{
