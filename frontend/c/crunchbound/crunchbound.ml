@@ -3623,7 +3623,8 @@ class crunchBoundVisitor = fun enclosingFile ->
                 e
             end
           | Some(ptrExp, intExp) -> 
-                if isPointerToVariableLengthArray (Cil.typeOf ptrExp) then e
+                if isPointerToVariableLengthArray (Cil.typeOf ptrExp)
+                    || not (exprNeedsBounds ptrExp enclosingFile) then e
                 else if isStaticallyZero intExp then begin
                     debug_print 1 ("Leaving expression alone because its adjustment is always zero: " ^ (expToString e) ^ "\n");
                     e
