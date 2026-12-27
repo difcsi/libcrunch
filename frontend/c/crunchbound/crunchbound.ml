@@ -1067,6 +1067,11 @@ let pointeeUniqtypeGlobalPtr e enclosingFile uniqtypeGlobals =
     in
     pointeeUniqtypeGlobalPtrGivenPtrTs ptrTs enclosingFile uniqtypeGlobals
 
+let pointeeIsIncomplete ptrE enclosingFile =
+    not !noObjectTypeInfo && match decayArrayInPointeeTypesig (exprConcreteType ptrE) with
+        TSPtr((TSComp(_, _, _) as ts), _) -> tsIsUndefinedType ts enclosingFile
+      | _ -> false
+
 let ensureBoundsLocalLval ptrExpr boundsDescrForPtrExpr enclosingFunction boundsType =
     match boundsDescrForPtrExpr with
         BoundsLval(blv) -> blv
@@ -1108,7 +1113,7 @@ let localBoundsUpdateInstrs ?doFetchOol:(doFetchOol=true) blv ptrE boundsDescr h
                    loc, loc
             )]
       | MustFetch(_) -> 
-            if doFetchOol then
+            if doFetchOol && not (pointeeIsIncomplete ptrE enclosingFile) then
             [Call( Some(blv),
                    (Lval(Var(helperFunctions.fetchBoundsOol.svar),NoOffset)),
                    [
@@ -1378,6 +1383,13 @@ let hoistCast exprTmpVar enclosingFile enclosingFunction helperFunctions uniqtyp
              *)
             [
                 Set( (Var(exprTmpVar), NoOffset), castExp, loc, loc );
+                if pointeeIsIncomplete castExp enclosingFile then
+                Call( Some(Var(exprTmpBoundsVar), NoOffset),
+                               (Lval(Var(helperFunctions.makeInvalidBounds.svar),NoOffset)),
+                               [ (Lval(Var(exprTmpVar), NoOffset)) ],
+                               loc, loc
+                        )
+                else
                 Call( Some(Var(exprTmpBoundsVar), NoOffset),
                                (Lval(Var(helperFunctions.fetchBoundsFull.svar),NoOffset)),
                                [
@@ -1987,7 +1999,14 @@ let makeShadowBoundsInitializerCalls helperFunctions enclosingFunc initializerLo
                 let bTemp = Cil.makeTempVar enclosingFunc ~name:"__cil_boundsfetched_" boundsType
                 in
                 (Lval(Var(bTemp), NoOffset), 
-                 [Call( Some(Var(bTemp), NoOffset),
+                 [if pointeeIsIncomplete initializationValExpr wholeFile then
+                 Call( Some(Var(bTemp), NoOffset),
+                   (Lval(Var(helperFunctions.makeInvalidBounds.svar),NoOffset)),
+                   [ initializationValExpr ],
+                   initializerLocation, initializerLocation
+                 )
+                 else
+                 Call( Some(Var(bTemp), NoOffset),
                    (Lval(Var(helperFunctions.fetchBoundsOol.svar),NoOffset)),
                    [
                        (*  const void *ptr *)
@@ -2277,6 +2296,17 @@ class crunchBoundVisitor = fun enclosingFile ->
                                 containedPtrExp;
                                 CastE(Explicit, voidPtrPtrType, mkAddrOf (lh,lo));
                                 pointeeUniqtypeGlobalPtr containedPtrExp enclosingFile uniqtypeGlobals
+                            ],
+                            loc, loc
+                            )
+                      | MustFetch(_) when pointeeIsIncomplete containedPtrExp enclosingFile ->
+                            Call( None,
+                            (Lval(Var(helperFunctions.pushResultBoundsBaseLimit.svar),NoOffset)),
+                            [
+                                Lval(Var(callerIsInstrumentedFlagVar), NoOffset);
+                                containedPtrExp;
+                                CastE(Explicit, ulongType, containedPtrExp);
+                                CastE(Explicit, ulongType, containedPtrExp)
                             ],
                             loc, loc
                             )
@@ -2946,6 +2976,16 @@ class crunchBoundVisitor = fun enclosingFile ->
                                             containedPtrExp;
                                             CastE(Explicit, voidPtrPtrType, mkAddrOf (lh,lo));
                                             pointeeUniqtypeGlobalPtr containedPtrExp enclosingFile uniqtypeGlobals
+                                        ],
+                                        instrLoc !currentInst, instrLoc !currentInst
+                                        )
+                                  | MustFetch(_) when pointeeIsIncomplete containedPtrExp enclosingFile ->
+                                        Call( None,
+                                        (Lval(Var(helperFunctions.pushArgumentBoundsBaseLimit.svar),NoOffset)),
+                                        [
+                                            containedPtrExp;
+                                            CastE(Explicit, ulongType, containedPtrExp);
+                                            CastE(Explicit, ulongType, containedPtrExp)
                                         ],
                                         instrLoc !currentInst, instrLoc !currentInst
                                         )

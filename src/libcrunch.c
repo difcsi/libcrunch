@@ -234,6 +234,8 @@ unsigned long __libcrunch_is_a_hit_cache;
 unsigned long __libcrunch_created_invalid_pointer;
 unsigned long __libcrunch_fetch_bounds_called;
 unsigned long __libcrunch_fetch_bounds_missed_cache;
+unsigned long __libcrunch_fetch_bounds_untyped;
+unsigned long __libcrunch_fetch_bounds_unknown_object;
 unsigned long __libcrunch_primary_secondary_transitions;
 unsigned long __libcrunch_fault_handler_fixups;
 unsigned long __libcrunch_ptr_derivations;
@@ -313,6 +315,8 @@ for (unsigned i = 0; i < miss_vec_nused; ++i)
 	fprintf(crunch_stream_err, "accesses trapped and emulated:             % 11ld\n", 0ul /* FIXME */);
 	fprintf(crunch_stream_err, "calls to __fetch_bounds:                   % 11ld\n", __libcrunch_fetch_bounds_called /* FIXME: remove */);
 	fprintf(crunch_stream_err, "   of which missed cache:                  % 11ld\n", __libcrunch_fetch_bounds_missed_cache);
+	fprintf(crunch_stream_err, "   of which unlimited, type unknown:       % 11ld\n", __libcrunch_fetch_bounds_untyped);
+	fprintf(crunch_stream_err, "   of which unlimited, object unknown:     % 11ld\n", __libcrunch_fetch_bounds_unknown_object);
 	fprintf(crunch_stream_err, "calls requiring secondary checks           % 11ld\n", __libcrunch_primary_secondary_transitions);
 	fprintf(crunch_stream_err, "trap-pointer fixups in fault handler       % 11ld\n", __libcrunch_fault_handler_fixups);
 	fprintf(crunch_stream_err, "======================================================\n");
@@ -2630,6 +2634,7 @@ return_alloc_bounds:
 
 out:
 abort_returning_max_bounds: 
+	++__libcrunch_fetch_bounds_unknown_object;
 	/* HACK: to avoid repeated slow-path queries for uninstrumented/unindexed 
 	 * allocations, we cache the queried element here, and only that: memory next to it
 	 * may belong to an allocation we do know. */
@@ -2830,12 +2835,28 @@ void __libcrunch_bounds_error(const void *derived, const void *derivedfrom,
 		__builtin_return_address(0));
 }
 
+static struct addrlist untyped_fetch_sites;
+static void report_untyped_fetch(const void *site)
+{
+	__libcrunch_check_init();
+	++__libcrunch_fetch_bounds_untyped;
+	if (__liballocs_addrlist_contains(&untyped_fetch_sites, (void*) site)) return;
+	__liballocs_addrlist_add(&untyped_fetch_sites, (void*) site);
+	debug_println(0, "not checking the bounds of a pointer at %p (%s): the type it points to has no metadata. "
+		"Build and link with crunchbcc, which makes it, and keep META_BASE the same at run time.",
+		site, format_symbolic_address(site));
+}
+
 __libcrunch_bounds_t 
 (__attribute__((pure)) __fetch_bounds_ool)
 (const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
 	++__libcrunch_fetch_bounds_called; // TEMP
-	if (!t) return __libcrunch_max_bounds(ptr);
+	if (!t)
+	{
+		report_untyped_fetch(__builtin_return_address(0));
+		return __libcrunch_max_bounds(ptr);
+	}
 	/* If we have one-past pointers, pretend we're asking for one before.
 	 * FIXME: why not blanket-detrap? why just one-past? */
 	if (__libcrunch_ptr_trap_bits(ptr) == LIBCRUNCH_TRAP_ONE_PAST)

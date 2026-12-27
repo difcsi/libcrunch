@@ -1164,9 +1164,9 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 			|| t == pointer_to___uniqtype__unsigned_char
 			)
 #else
-			(  t == &__uniqtype__signed_char$$8
+			(t ? (  t == &__uniqtype__signed_char$$8
 			|| t == &__uniqtype__unsigned_char$$8
-			)
+			) : t_sz == 1)
 #endif
 #endif
 	)
@@ -1341,11 +1341,6 @@ extern inline unsigned *(__attribute__((always_inline,gnu_inline/*,pure,__const_
 extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __shadow_store_bounds_for)(void **stored_pointer_addr, __libcrunch_bounds_t val_bounds, struct uniqtype *t);
 extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __shadow_store_bounds_for)(void **stored_pointer_addr, __libcrunch_bounds_t val_bounds, struct uniqtype *t __attribute__((unused)))
 {
-	/* This is necessary for polymorphic code requiring "grubbed" pointer type info
-	 * -- see crunchbound. */
-#ifndef LIBCRUNCH_NO_POINTER_TYPE_INFO
-	if (!t) val_bounds = __libcrunch_make_invalid_bounds(/* HACK */ *stored_pointer_addr);
-#endif
 	/* HMM. Stick with XOR top-three-bits thing for the base.
 	 * we need {0000,0555} -> {7000,7555}
 	 *         {2aaa,2fff} -> {5aaa,5fff}
@@ -1415,9 +1410,12 @@ extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __
 			))
 	{
 #ifndef LIBCRUNCH_NO_POINTER_TYPE_INFO
-		if (val) val_bounds = __fetch_bounds_ool(val, val, val_pointee_type);
-		else val_bounds = __make_bounds(0, 1);
-		if (__libcrunch_bounds_invalid(val_bounds, val)) __builtin_unreachable();
+		if (!val) val_bounds = __make_bounds(0, 1);
+		else if (val_pointee_type)
+		{
+			val_bounds = __fetch_bounds_ool(val, val, val_pointee_type);
+			if (__libcrunch_bounds_invalid(val_bounds, val)) __builtin_unreachable();
+		}
 #else
 		/* Do nothing -- can't do any better in SoftBound mode (if we could get bounds
 		 * via dladdr, we would have fetched them just now... I think. FIXME) */
@@ -1529,7 +1527,6 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_full)(const void *ptr, const void *derived, void **loaded_from, struct uniqtype *t)
 {
 	if (!ptr) return __libcrunch_make_invalid_bounds(derived);
-	if (!t) return __libcrunch_max_bounds(derived);
 	__libcrunch_bounds_t bounds = __fetch_bounds_inl(ptr, loaded_from, t);
 	if (unlikely(__libcrunch_bounds_invalid(bounds, ptr)))
 	{
