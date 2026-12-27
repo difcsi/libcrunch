@@ -851,11 +851,18 @@ static void cache_fake_bounds(const void *range_base, const void *range_limit, u
 	__liballocs_unlock();
 }
 
+static _Bool is_char_type(const struct uniqtype *t)
+{
+	return t == pointer_to___uniqtype__signed_char
+		|| t == pointer_to___uniqtype__unsigned_char;
+}
+
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t)
 {
 	const void *ptr = (const void *) ptrval;
 	if (!t || __libcrunch_is_trap_ptr(ptr)) return;
+	if (is_char_type(t)) return;
 	/* Never cache invalid bounds or max bounds. */
 	if (__libcrunch_bounds_invalid(ptr_bounds, ptr)) return;
 	if (__libcrunch_get_limit(ptr_bounds, ptr) == (void*) -1) return;
@@ -2535,8 +2542,7 @@ __libcrunch_bounds_t __fetch_bounds_internal(const void *obj, const void *derive
 		/* Pretend it's a char allocation */
 		alloc_uniqtype = pointer_to___uniqtype__signed_char;
 	}
-	if (t == pointer_to___uniqtype__signed_char
-			|| t == pointer_to___uniqtype__unsigned_char)
+	if (is_char_type(t))
 	{
 		goto return_alloc_bounds; // FIXME: this is C-specific -- belongs in front-end instrumentation (__fetch_alloc_bounds?)
 	}
@@ -2616,11 +2622,9 @@ return_alloc_bounds:
 		/* CHECK: do the bounds include the derived-from pointer? If not, we abort. */
 		if ((unsigned long) obj - (unsigned long) base > size) goto abort_returning_max_bounds;
 
-		// FIXME: the period here seems not right
-		// -- if we are chars, should ignore alloc_uniqtype and go for 1?
 		if (a && a->is_cacheable) cache_bounds(base,
 			limit,
-			/* period */ alloc_uniqtype ? alloc_uniqtype->pos_maxoff : 1,
+			/* period */ 1,
 			/* offset to a t, i.e. to a char */ 0,
 			t,
 			/* HACK FIXME depth */ 0);
@@ -2865,10 +2869,20 @@ __libcrunch_bounds_t
 	{
 		derived_ptr = (void*) __libcrunch_detrap((char*) derived_ptr - t->pos_maxoff);
 	}
-	__libcrunch_bounds_t from_cache = __fetch_bounds_from_cache(
-			ptr, derived_ptr, t, t->pos_maxoff
-	);
-	if (!__libcrunch_bounds_invalid(from_cache, ptr)) return from_cache;
+	if (is_char_type(t))
+	{
+		struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_type(
+			&__libcrunch_ool_cache, ptr, t);
+		if (hit && hit->period == 1) return __make_bounds(
+			(unsigned long) hit->range_base, (unsigned long) hit->range_limit);
+	}
+	else
+	{
+		__libcrunch_bounds_t from_cache = __fetch_bounds_from_cache(
+				ptr, derived_ptr, t, t->pos_maxoff
+		);
+		if (!__libcrunch_bounds_invalid(from_cache, ptr)) return from_cache;
+	}
 	++__libcrunch_fetch_bounds_missed_cache; /* This should hardly ever happen!
 	 * Only with uninstrumented code, or casts not on a recently malloc'd heap object,
 	 * or fetching char* bounds, or GPP bounds. */
