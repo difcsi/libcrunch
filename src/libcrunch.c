@@ -220,6 +220,16 @@ static void report_repeat_failure_summary(void);
 static unsigned long repeat_summarisation_count;
 struct addrlist distinct_failure_sites;
 
+static _Bool is_new_in(struct addrlist *l, const void *addr)
+{
+	if (__liballocs_addrlist_contains(l, (void*) addr)) return 0;
+	__liballocs_lock();
+	_Bool is_new = !__liballocs_addrlist_contains(l, (void*) addr);
+	if (is_new) __liballocs_addrlist_add(l, (void*) addr);
+	__liballocs_unlock();
+	return is_new;
+}
+
 /* This filter is used to avoid repeated warnings, unless 
  * the user has requested them (verbose mode). */
 static _Bool should_report_failure_at(const void *site, const struct uniqtype *maybe_test_uniqtype,
@@ -227,13 +237,7 @@ static _Bool should_report_failure_at(const void *site, const struct uniqtype *m
 {
 	if (is_suppressed(maybe_test_uniqtype, site, maybe_alloc_uniqtype)) return 0;
 	if (verbose) return 1;
-	_Bool is_unseen = !__liballocs_addrlist_contains(&distinct_failure_sites, (void*) site);
-	if (is_unseen)
-	{
-		__liballocs_addrlist_add(&distinct_failure_sites, (void*) site);
-		return 1;
-	}
-	else return 0;
+	return is_new_in(&distinct_failure_sites, site);
 }
 
 static void print_libcrunch_exit_summary(void)
@@ -3044,8 +3048,7 @@ static void report_untyped_fetch(const void *site)
 {
 	__libcrunch_check_init();
 	++__libcrunch_fetch_bounds_untyped;
-	if (__liballocs_addrlist_contains(&untyped_fetch_sites, (void*) site)) return;
-	__liballocs_addrlist_add(&untyped_fetch_sites, (void*) site);
+	if (!is_new_in(&untyped_fetch_sites, site)) return;
 	debug_println(0, "not checking the bounds of a pointer at %p (%s): the type it points to has no metadata. "
 		"Build and link with crunchbcc, which makes it, and keep META_BASE the same at run time.",
 		site, format_symbolic_address(site));
