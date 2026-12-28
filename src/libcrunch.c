@@ -50,6 +50,8 @@ int __libcrunch_get_errno(void) // for debugging
 	return errno;
 }
 
+#define USER_ADDRESS_BITS 47
+
 #ifndef MIN
 #define MIN(x, y) (((x) < (y)) ? (x) : (y))
 #endif
@@ -365,7 +367,6 @@ static void fill_separated_words(const char **out, const char *str, char sep, un
                   MSGCHAR(DECCHAR((a / 10) % 10)); \
                   MSGCHAR(DECCHAR((a) % 10)); \
 
-#define USER_ADDRESS_BITS 47
 static __thread _Bool did_fixup;
 void try_register_fixup(int regnum, mcontext_t *p_mcontext)
 {
@@ -782,6 +783,11 @@ static void cache_fake_bounds(const void *range_base, const void *range_limit, u
 	__liballocs_unlock();
 }
 
+static _Bool is_address(const void *ptr)
+{
+	return ptr && (uintptr_t) ptr < (1ul << USER_ADDRESS_BITS);
+}
+
 static _Bool is_char_type(const struct uniqtype *t)
 {
 	return t == pointer_to___uniqtype__signed_char
@@ -792,7 +798,7 @@ void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bou
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t)
 {
 	const void *ptr = (const void *) ptrval;
-	if (!t || t->pos_maxoff == 0 || __libcrunch_is_trap_ptr(ptr)) return;
+	if (!t || t->pos_maxoff == 0 || !is_address(ptr)) return;
 	if (is_char_type(t)) return;
 	/* Never cache invalid bounds or max bounds. */
 	if (__libcrunch_bounds_invalid(ptr_bounds, ptr)) return;
@@ -2703,7 +2709,7 @@ static __libcrunch_bounds_t fetch_bounds_from_query(const struct bounds_query *q
 
 __libcrunch_bounds_t __fetch_bounds_internal(const void *obj, const void *derived, const struct uniqtype *t)
 {
-	if (!obj || obj == (void*) -1) return __make_bounds((unsigned long) obj, (unsigned long) obj + 1);
+	if (!is_address(obj)) return __make_bounds((unsigned long) obj, (unsigned long) obj + 1);
 
 	struct bounds_query q;
 	struct liballocs_err *err = query_for_bounds(obj, &q);
@@ -2956,7 +2962,7 @@ __libcrunch_bounds_t
 
 static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqtype *t, _Bool was_one_past, const void *site)
 {
-	if (!t || !ptr || ptr == (const char *) -1 || is_char_type(t) || t->pos_maxoff == 0
+	if (!t || !is_address(ptr) || is_char_type(t) || t->pos_maxoff == 0
 		|| t->pos_maxoff == UNIQTYPE_POS_MAXOFF_UNBOUNDED) return fetch_bounds(ptr, ptr, t, site);
 	struct bounds_query q;
 	struct range before;
