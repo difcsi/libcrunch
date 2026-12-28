@@ -1506,7 +1506,7 @@ __check_args_internal(const void *obj, int nargs, ...)
 	
 	return success ? 0 : i; // 0 means success here
 out:
-	return 1;
+	return 0;
 }
 
 int __is_a_function_refining_internal(const void *obj, const void *arg)
