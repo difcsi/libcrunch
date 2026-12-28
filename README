@@ -49,9 +49,29 @@ $ git submodule update --init --recursive --jobs 8
 $ make -C contrib -jn         # for your favourite n
 $ autoreconf -fi && ./configure
 $ make -jn
-$ make -C test                # if this succeeds, be amazed
+$ make -C test -k             # some cases are known to fail, see below
+$ export META_BASE=$HOME/libcrunch-meta  # any directory of yours
 $ frontend/c/bin/crunchcc -o hello /path/to/hello.c  # your code here
 $ LD_PRELOAD=`pwd`/lib/libcrunch_preload.so ./hello  # marvel!
+
+META_BASE is where the compiler wrappers put the type information of
+your program, and where the program looks for it, so it must be the same
+when you run the program as when you built it. The default,
+/usr/lib/meta, can usually be written only by root. If the wrapper can't
+write there, it says so and fails, but still leaves a program behind,
+which runs, but finds no types to check against.
+
+The tests run in five configurations, one per compiler wrapper. These
+cases are known to fail, so "make -C test" always ends with an error:
+
+- default (crunchcc): lazy-typing and specialize-types, because of a bug
+in liballocs
+
+- b, x, tb and Sb (crunchbcc, crunchxcc, crunchtbcc, crunchSbcc):
+bounds-arrarr, which overflows an array of its own
+
+One more, noquery-bounds-viacache in b, is switched off. Any other
+failure is a bug, or something missing on your machine.
 
 
 Liballocs models programs during execution in terms of /typed
