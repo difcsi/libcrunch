@@ -47,7 +47,8 @@ class CrunchCC(AllocsCC):
                 + ", which isn't C source; use a separate command for each language"))
         preprocessed = [f for f in others if f.lang == "cpp-output"]
         if preprocessed:
-            sys.stderr.write(warning % (", ".join(preprocessed), "it is already preprocessed; compile the C source instead"))
+            sys.stderr.write(warning % (", ".join(preprocessed), ("it is" if len(preprocessed) == 1 else "they are") \
+                + " already preprocessed; compile the C source instead"))
 
     def getCillyArgs(self, sourceFiles):
         # PROBLEM: if we have a mixture of C and non-C, this will break.
