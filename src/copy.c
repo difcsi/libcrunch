@@ -4,9 +4,11 @@
 #include <link.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "relf.h"
+#include "raw-syscalls-defs.h"
 #include "libcrunch_private.h"
 
 void *__wrap_memcpy(void *dest, const void *src, size_t n) __attribute__((visibility("hidden")));
@@ -27,12 +29,21 @@ void *__wrap_memmove(void *dest, const void *src, size_t n)
 	return dest;
 }
 
+static void *find_original(const char *name)
+{
+	void *orig = fake_dlsym(RTLD_NEXT, name);
+	if (orig && orig != (void *) -1) return orig;
+	const char *parts[] = { "libcrunch: no ", name, " in the objects loaded after libcrunch_preload.so; can't go on\n" };
+	for (int i = 0; i < 3; ++i) raw_write(2, parts[i], strlen(parts[i]));
+	abort();
+}
+
 #define COPY_FUNCTION(name, params, args...) \
 	void *name params __attribute__((visibility("default"))); \
 	void *name params \
 	{ \
 		static __typeof__(name) *orig; \
-		if (!orig) orig = fake_dlsym(RTLD_NEXT, #name); \
+		if (!orig) orig = find_original(#name); \
 		void *ret = orig(args); \
 		if (__libcrunch_bounds_bases_region_00) __copy_shadow_bounds(dest, src, n); \
 		return ret; \
