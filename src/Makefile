@@ -157,7 +157,7 @@ libcrunch_preload.so: libcrunch.o cache.o copy.o placement.o $(LIBALLOCS)/lib/li
 -Wl,--whole-archive $(PRELOAD_WHOLE_ARCHIVES) -Wl,--no-whole-archive \
 $(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A) $(LDLIBS)
 
-libcrunch_preload.a: libcrunch.o cache.o copy.o $(LIBALLOCS)/lib/liballocs_preload.a
+libcrunch_preload.a: libcrunch.o cache.o $(LIBALLOCS)/lib/liballocs_preload.a
 	$(AR) r "$@" $+
 
 stubs.o: CFLAGS += -fPIC 
