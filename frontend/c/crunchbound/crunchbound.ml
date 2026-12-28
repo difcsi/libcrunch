@@ -62,7 +62,6 @@ let makeIntegerConstant n = Cilallocs.makeIntegerConstant (cilint_of_int64 n)
 type helperFunctionsRecord = {
  mutable fetchBoundsInl : fundec;
  mutable fetchBoundsOol : fundec;
- mutable fetchBoundsFull : fundec;
  mutable copyShadowBounds : fundec;
  mutable prefillCacheHint : fundec;
  mutable makeBounds : fundec; 
@@ -1606,7 +1605,7 @@ let hoistCast ~maybeRootExpr exprTmpVar enclosingFile enclosingFunction helperFu
              * what trumptr left behind in the cache, hopefully. In other words,
              * we want the trumptr cast check instruction to go between
              * the Set(exprTmpVar, castExp)
-             * and the Call(fetchBoundsFull)
+             * and the Call(fetchBoundsAfterCast)
              * so that the latter can profit from the cache state after a cast check.
              *)
             rootBoundsInstrs @
@@ -1773,7 +1772,6 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
   val mutable helperFunctions = {
      fetchBoundsInl = emptyFunction "__fetch_bounds_inl";
      fetchBoundsOol = emptyFunction (if !noObjectTypeInfo then "__fetch_bounds_ool_via_dladdr" else "__fetch_bounds_ool");
-     fetchBoundsFull = emptyFunction "__fetch_bounds_full";
      copyShadowBounds = emptyFunction "__copy_shadow_bounds";
      prefillCacheHint = emptyFunction "__prefill_cache_hint";
      makeBounds = emptyFunction "__make_bounds";
@@ -1834,16 +1832,6 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
                             Some [ 
                                    ("ptr", voidConstPtrType, []);
                                    ("derived_ptr", voidConstPtrType, []);
-                                   ("t", TPtr(findStructTypeByName enclosingFile.globals "uniqtype", []), [])
-                                 ], 
-                            false, []))
-    ;
-    helperFunctions.fetchBoundsFull <- findOrCreateExternalFunctionInFile 
-                            enclosingFile "__fetch_bounds_full" (TFun(boundsType, 
-                            Some [ 
-                                   ("ptr", voidConstPtrType, []);
-                                   ("derived_ptr", voidConstPtrType, []);
-                                   ("maybe_loaded_from", voidPtrPtrType, []);
                                    ("t", TPtr(findStructTypeByName enclosingFile.globals "uniqtype", []), [])
                                  ], 
                             false, []))
@@ -4130,7 +4118,7 @@ class castPointerArgumentsVisitor = fun enclosingFile -> object(self)
   method vinst (i: instr) : instr list visitAction = 
       let h = helperFunctions in
       let isHelper vi = List.exists (fun helper -> helper.svar.vname = vi.vname) [
-          h.fetchBoundsInl; h.fetchBoundsOol; h.fetchBoundsFull; h.pushArgumentBoundsBaseLimit;
+          h.fetchBoundsInl; h.fetchBoundsOol; h.pushArgumentBoundsBaseLimit;
           h.fetchAndPushArgumentBounds; h.peekArgumentBounds; h.peekAndShadowStoreArgumentBounds;
           h.pushResultBoundsBaseLimit; h.fetchAndPushResultBounds; h.peekResultBounds; h.makeInvalidBounds;
           h.fullCheckDerivePtr; h.checkDerivePtrToContainer; h.fetchBoundsAfterArithmetic; h.boundsOfLastArray; h.detrap; h.storePointerNonLocal; h.storePointerNonLocalViaVoidptrptr; h.checkDeref ]

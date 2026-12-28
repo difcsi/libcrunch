@@ -16,7 +16,7 @@ void *alloc(size_t elemsize)
 	 * is a void* and char** is a generic pointer pointer. However, we get the bounds
 	 * [cpp, cpp+8bytes).*/
 	char **cpp = freelist = (char **) calloc(NBLOCK, elemsize);
-	/* We should now get the bounds of the whole allocation. BUT WE DON'T. What's going on? */
+	/* We should now get the bounds of the whole allocation. */
 	char *cp = (char *) cpp; // loop goes backwards but this has absolutely no significance
 	for (int j = NBLOCK - 1; j > 0; --j)     // This loop is threading a free list through *all 50*
 	{                                        // elements in the calloc'd array, including the one

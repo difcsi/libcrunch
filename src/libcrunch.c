@@ -462,7 +462,6 @@ static void do_old_action(struct sigaction *old, int signum, siginfo_t *info, vo
 		return;
 	}
 	if (old->sa_handler == SIG_IGN && was_sent) return;
-	/* A fault happens again when we return. */
 	struct sigaction default_action = { .sa_handler = SIG_DFL };
 	sigaction(signum, &default_action, NULL);
 	if (was_sent) raise(signum);
@@ -771,14 +770,6 @@ static void cache_bounds(const void *range_base, const void *range_limit, unsign
 		range_base, range_limit, period, offset_to_t, t, depth);
 	__liballocs_unlock();
 }
-static void cache_is_a(const void *range_base, const void *range_limit, unsigned period,
-	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
-{
-	__liballocs_lock();
-	__libcrunch_cache_with_type(&__libcrunch_ool_cache,
-		range_base, range_limit, period, offset_to_t, t, depth);
-	__liballocs_unlock();
-}
 static void cache_fake_bounds(const void *range_base, const void *range_limit, unsigned period,
 	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
@@ -941,7 +932,7 @@ static inline unsigned chain_cache_toplevel(
 		struct uniqtype *array_element_type = UNIQTYPE_ARRAY_ELEMENT_TYPE(cur_u);
 		uintptr_t array_base = cur_u_addr;
 		uintptr_t array_end = cur_u_addr + cur_u->pos_maxoff;
-		cache_is_a((char*) array_base,
+		cache_bounds((char*) array_base,
 			/* range_limit */ (char*) array_end,
 			/* period */ array_element_type->pos_maxoff,
 			/* we cache the fact that it contains <test_uniqtype>s, not <array element type>s! */
@@ -951,7 +942,7 @@ static inline unsigned chain_cache_toplevel(
 		return 1;
 	}
 	// didn't find an array; or we may be a top-level object. Just cache that object
-	cache_is_a(/* range_base */ (char*) cur_u_addr,
+	cache_bounds(/* range_base */ (char*) cur_u_addr,
 		/* range_limit */ (char*) cur_u_addr + cur_u->pos_maxoff,
 		/* period */ cur_u->pos_maxoff,
 		/* offset_to_a_t */ initial_u_addr - cur_u_addr,
@@ -991,7 +982,7 @@ static inline unsigned chain_consider_caching_array(
 			struct uniqtype *array_element_type = UNIQTYPE_ARRAY_ELEMENT_TYPE(cur_u);
 			uintptr_t array_base = cur_u_addr;
 			uintptr_t array_end = cur_u_addr + cur_u->pos_maxoff;
-			cache_is_a((char*) array_base,
+			cache_bounds((char*) array_base,
 				/* range_limit */ (char*) array_end,
 				/* period */ array_element_type->pos_maxoff,
 				/* we cache the fact that it contains <test_uniqtype>s, not <array element type>s! */
@@ -1062,7 +1053,7 @@ static _Bool starts_at_target_offset_and_has_type(struct uniqtype *u,
 // 					uintptr_t array_base = cur_u_addr;
 // 					uintptr_t array_end = cur_u_addr + cur_u->pos_maxoff;
 //
-// 					cache_is_a((char*) array_base,
+// 					cache_bounds((char*) array_base,
 // 						/* range_limit */ (char*) array_end,
 // 						/* period */ array_element_type->pos_maxoff,
 // 						/* we cache the fact that it contains <test_uniqtype>s, not <array element type>s! */
@@ -1082,7 +1073,7 @@ static _Bool starts_at_target_offset_and_has_type(struct uniqtype *u,
 		if (ncached < MAX_TO_CACHE)
 		{
 			// didn't find an array; or we may be a top-level object. Just cache that object
-			cache_is_a(/* range_base */ (char*) args->alloc_base + args->nocache_args.target_offset,
+			cache_bounds(/* range_base */ (char*) args->alloc_base + args->nocache_args.target_offset,
 				/* range_limit */ (char*) args->alloc_base + args->nocache_args.target_offset + args->nocache_args.test_type->pos_maxoff,
 				/* period */ 0,
 				/* offset_to_a_t */ 0, //cur_contained_pos->un.memb.off,
@@ -1976,7 +1967,7 @@ static _Bool try_specialize_memrange_type(
 		a->set_type(NULL, (void *) containing_alloc_start, target_type);
 		if (a->is_cacheable)
 		{
-			cache_is_a((char*) range_start,
+			cache_bounds((char*) range_start,
 				/* range_limit */ (char*) range_start + range_len_bytes,
 				/* period */ UNIQTYPE_SIZE_IN_BYTES(target_type),
 				/* offset_to_a_t */ 0,
@@ -2192,7 +2183,7 @@ int __can_hold_pointer_internal(const void *obj, const void *value)
 	// HMM -- this seems not to help
 	if (value_pointee_a->is_cacheable)
 	{
-		cache_is_a((char*) value_pointee_alloc_start,
+		cache_bounds((char*) value_pointee_alloc_start,
 			/* range_limit */ (char*) value_pointee_alloc_start + value_pointee_alloc_size_bytes,
 			/* period */
 				UNIQTYPE_IS_ARRAY_TYPE(value_pointee_alloc_uniqtype) ?
