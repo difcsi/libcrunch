@@ -488,6 +488,14 @@ static void do_old_action(struct sigaction *old, int signum, siginfo_t *info, vo
 	if (was_sent) raise(signum);
 }
 
+static void set_mask_of_old_action(const struct sigaction *old, int signum, const ucontext_t *ucontext)
+{
+	sigset_t mask;
+	sigorset(&mask, &ucontext->uc_sigmask, &old->sa_mask);
+	if (!(old->sa_flags & SA_NODEFER)) sigaddset(&mask, signum);
+	pthread_sigmask(SIG_SETMASK, &mask, NULL);
+}
+
 static void handle_fault(int signum, siginfo_t *info, void *ucontext_as_void)
 {
 	/* If we got a fault at an address that looks like a trap pointer, then
@@ -520,7 +528,8 @@ static void handle_fault(int signum, siginfo_t *info, void *ucontext_as_void)
 	 * (to restart with a correct pointer)
 	 * or emulate the access (no need to restart; but slower).
 	 * We can ask libsystrap to decode the instruction operands for us. */
-	int saved_errno = errno;
+	int saved_errno = errno, cancel_state;
+	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
 	did_fixup = 0;
 	if (info->si_code == SI_KERNEL && faulting_code_address < (1ul << LIBCRUNCH_TRAP_TAG_SHIFT))
 	{
@@ -541,9 +550,12 @@ static void handle_fault(int signum, siginfo_t *info, void *ucontext_as_void)
 	
 	/* If we fixed something up, we can try resuming execution.
 	 * Otherwise, the fault isn't ours. */
-	errno = saved_errno;
+	pthread_setcancelstate(cancel_state, NULL);
+	struct sigaction *old = signum == SIGBUS ? &old_bus_action : &old_segv_action;
 	if (did_fixup) ++__libcrunch_fault_handler_fixups;
-	else do_old_action(signum == SIGBUS ? &old_bus_action : &old_segv_action, signum, info, ucontext);
+	else set_mask_of_old_action(old, signum, ucontext);
+	errno = saved_errno;
+	if (!did_fixup) do_old_action(old, signum, info, ucontext);
 }
 
 static void install_fault_handler(int signum, struct sigaction *old)
@@ -551,9 +563,10 @@ static void install_fault_handler(int signum, struct sigaction *old)
 	sigaction(signum, NULL, old);
 	struct sigaction new_action = {
 		.sa_sigaction = handle_fault,
-		.sa_mask = old->sa_mask,
 		.sa_flags = SA_SIGINFO | (old->sa_flags & (SA_ONSTACK|SA_NODEFER|SA_RESTART))
 	};
+	fill_with_asynchronous_signals(&new_action.sa_mask);
+	sigorset(&new_action.sa_mask, &new_action.sa_mask, &old->sa_mask);
 	sigaction(signum, &new_action, NULL);
 }
 

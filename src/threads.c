@@ -67,12 +67,17 @@ void __libcrunch_ensure_bounds_stack(void)
 	__bounds_sp = (unsigned long *) end - 1;
 }
 
-static void block_asynchronous_signals(sigset_t *old)
+void fill_with_asynchronous_signals(sigset_t *set)
 {
 	static const int synchronous[] = { SIGILL, SIGTRAP, SIGBUS, SIGFPE, SIGSEGV, SIGSYS };
+	memset(set, 0xff, sizeof *set);
+	for (unsigned i = 0; i < sizeof synchronous / sizeof synchronous[0]; ++i) sigdelset(set, synchronous[i]);
+}
+
+static void block_asynchronous_signals(sigset_t *old)
+{
 	sigset_t set;
-	sigfillset(&set);
-	for (unsigned i = 0; i < sizeof synchronous / sizeof synchronous[0]; ++i) sigdelset(&set, synchronous[i]);
+	fill_with_asynchronous_signals(&set);
 	pthread_sigmask(SIG_BLOCK, &set, old);
 }
 
