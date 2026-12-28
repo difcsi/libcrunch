@@ -45,7 +45,9 @@ struct __libcrunch_memrange_cache_entry_s
 	unsigned offset_to_t; /* at this offset within any period, we have a t */
 	unsigned short depth;
 	/*struct uniqtype * */ unsigned long t;
-} __attribute__((aligned(64)));
+	unsigned version;
+	unsigned long padding[2];
+};
 
 #ifndef LIBCRUNCH_MEMRANGE_CACHE_MAX_SIZE
 #define LIBCRUNCH_MEMRANGE_CACHE_MAX_SIZE 8
@@ -104,6 +106,21 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_c
 		cache->next_victim = 1 + (i % cache->max_pos);
 	}
 	__libcrunch_check_cache_sanity(cache);
+}
+
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_cache_read_entry_spanning )(struct __libcrunch_memrange_cache *cache, unsigned i, const void *obj, struct __libcrunch_memrange_cache_entry_s *out);
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_cache_read_entry_spanning )(struct __libcrunch_memrange_cache *cache, unsigned i, const void *obj, struct __libcrunch_memrange_cache_entry_s *out)
+{
+	struct __libcrunch_memrange_cache_entry_s *entry = &cache->entries[i];
+	unsigned version;
+	if (!(cache->validity & (1u<<(i-1)))) return 0;
+	if ((char*) obj < (char*) entry->range_base || (char*) obj >= (char*) entry->range_limit) return 0;
+	version = *(volatile unsigned *) &entry->version;
+	__asm__ volatile ("" : : : "memory");
+	*out = *entry;
+	__asm__ volatile ("" : : : "memory");
+	return !(version & 1u) && *(volatile unsigned *) &entry->version == version
+		&& (char*) obj >= (char*) out->range_base && (char*) obj < (char*) out->range_limit;
 }
 
 #define UNIQTYPE_QD_KIND(__t) \
@@ -184,10 +201,10 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_c
 
 extern inline
 struct __libcrunch_memrange_cache_entry_s *(__attribute__((always_inline,gnu_inline,used))
-__libcrunch_memrange_cache_lookup_with_type )(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *query_t);
+__libcrunch_memrange_cache_lookup_with_type )(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *query_t, struct __libcrunch_memrange_cache_entry_s *out);
 extern inline
 struct __libcrunch_memrange_cache_entry_s *(__attribute__((always_inline,gnu_inline,used))
-__libcrunch_memrange_cache_lookup_with_type )(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *query_t)
+__libcrunch_memrange_cache_lookup_with_type )(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *query_t, struct __libcrunch_memrange_cache_entry_s *out)
 {
 #ifndef LIBALLOCS_NOOP_INLINES
 	unsigned char i;
@@ -195,27 +212,23 @@ __libcrunch_memrange_cache_lookup_with_type )(struct __libcrunch_memrange_cache 
 	assert(query_t);
 	for (i = 1; i <= cache->max_pos; ++i)
 	{
-		if (cache->validity & (1u<<(i-1)))
+		/* We test whether the object is in-bounds, at an offset
+		 * that is congruent to the offset-to-a-t (modulo the entry period)
+		 * and that the type there is the one asked for.
+		 *
+		 * Since division is probably the slowest part of the test, we
+		 * save it until last. */
+		if (__libcrunch_cache_read_entry_spanning(cache, i, obj, out)
+				&& (
+					   (QUERY_TYPE_MATCHES_TOPLEVEL_RANGE(*out, obj, query_t))
+					|| (QUERY_TYPE_MATCHES_OFFSET_RANGE_SINGLETON(*out, obj, query_t))
+					|| (QUERY_TYPE_MATCHES_OFFSET_RANGE_ARRAY(*out, obj, query_t))
+				)
+		)
 		{
-			/* We test whether the object is in-bounds, at an offset
-			 * that is congruent to the offset-to-a-t (modulo the entry period)
-			 * and that the type there is the one asked for.
-			 *
-			 * Since division is probably the slowest part of the test, we
-			 * save it until last. */
-			if ((char*) obj >= (char*)cache->entries[i].range_base
-					&& (char*) obj < (char*)cache->entries[i].range_limit
-					&& (
-						   (QUERY_TYPE_MATCHES_TOPLEVEL_RANGE(cache->entries[i], obj, query_t))
-						|| (QUERY_TYPE_MATCHES_OFFSET_RANGE_SINGLETON(cache->entries[i], obj, query_t))
-						|| (QUERY_TYPE_MATCHES_OFFSET_RANGE_ARRAY(cache->entries[i], obj, query_t))
-					)
-			)
-			{
-				/* hit */
-				__libcrunch_cache_bump(cache, i);
-				return &cache->entries[i];
-			}
+			/* hit */
+			__libcrunch_cache_bump(cache, i);
+			return out;
 		}
 	}
 	__libcrunch_check_cache_sanity(cache);
@@ -225,10 +238,10 @@ __libcrunch_memrange_cache_lookup_with_type )(struct __libcrunch_memrange_cache 
 
 extern inline
 struct __libcrunch_memrange_cache_entry_s *(__attribute__((always_inline,gnu_inline,used))
-__libcrunch_memrange_cache_lookup_with_size )(struct __libcrunch_memrange_cache *cache, const void *obj, unsigned query_p);
+__libcrunch_memrange_cache_lookup_with_size )(struct __libcrunch_memrange_cache *cache, const void *obj, unsigned query_p, struct __libcrunch_memrange_cache_entry_s *out);
 extern inline
 struct __libcrunch_memrange_cache_entry_s *(__attribute__((always_inline,gnu_inline,used))
-__libcrunch_memrange_cache_lookup_with_size )(struct __libcrunch_memrange_cache *cache, const void *obj, unsigned query_p)
+__libcrunch_memrange_cache_lookup_with_size )(struct __libcrunch_memrange_cache *cache, const void *obj, unsigned query_p, struct __libcrunch_memrange_cache_entry_s *out)
 {
 #ifndef LIBALLOCS_NOOP_INLINES
 	unsigned char i;
@@ -237,18 +250,14 @@ __libcrunch_memrange_cache_lookup_with_size )(struct __libcrunch_memrange_cache 
 	__libcrunch_check_cache_sanity(cache);
 	for (i = 1; i <= cache->max_pos; ++i)
 	{
-		if (cache->validity & (1u<<(i-1)))
+		if (__libcrunch_cache_read_entry_spanning(cache, i, obj, out)
+				&& (QUERY_SIZE_MATCHES_TOPLEVEL_RANGE(*out, obj, query_p)
+					|| QUERY_SIZE_MATCHES_OFFSET_RANGE_SINGLETON(*out, obj, query_p)
+					|| QUERY_SIZE_MATCHES_OFFSET_RANGE_ARRAY(*out, obj, query_p)))
 		{
-			if ((char*) obj >= (char*)cache->entries[i].range_base
-					&& (char*) obj < (char*)cache->entries[i].range_limit
-					&& (QUERY_SIZE_MATCHES_TOPLEVEL_RANGE(cache->entries[i], obj, query_p)
-						|| QUERY_SIZE_MATCHES_OFFSET_RANGE_SINGLETON(cache->entries[i], obj, query_p)
-						|| QUERY_SIZE_MATCHES_OFFSET_RANGE_ARRAY(cache->entries[i], obj, query_p)))
-			{
-				/* hit */
-				__libcrunch_cache_bump(cache, i);
-				return &cache->entries[i];
-			}
+			/* hit */
+			__libcrunch_cache_bump(cache, i);
+			return out;
 		}
 	}
 	__libcrunch_check_cache_sanity(cache);
@@ -258,25 +267,21 @@ __libcrunch_memrange_cache_lookup_with_size )(struct __libcrunch_memrange_cache 
 
 extern inline
 struct __libcrunch_memrange_cache_entry_s *(__attribute__((always_inline,gnu_inline,used))
-__libcrunch_memrange_cache_lookup_range )(struct __libcrunch_memrange_cache *cache, const void *obj);
+__libcrunch_memrange_cache_lookup_range )(struct __libcrunch_memrange_cache *cache, const void *obj, struct __libcrunch_memrange_cache_entry_s *out);
 extern inline
 struct __libcrunch_memrange_cache_entry_s *(__attribute__((always_inline,gnu_inline,used))
-__libcrunch_memrange_cache_lookup_range )(struct __libcrunch_memrange_cache *cache, const void *obj)
+__libcrunch_memrange_cache_lookup_range )(struct __libcrunch_memrange_cache *cache, const void *obj, struct __libcrunch_memrange_cache_entry_s *out)
 {
 #ifndef LIBALLOCS_NOOP_INLINES
 	unsigned char i;
 	__libcrunch_check_cache_sanity(cache);
 	for (i = 1; i <= cache->max_pos; ++i)
 	{
-		if (cache->validity & (1u<<(i-1)))
+		if (__libcrunch_cache_read_entry_spanning(cache, i, obj, out))
 		{
-			if ((char*) obj >= (char*)cache->entries[i].range_base
-					&& (char*) obj < (char*)cache->entries[i].range_limit)
-			{
-				/* hit */
-				__libcrunch_cache_bump(cache, i);
-				return &cache->entries[i];
-			}
+			/* hit */
+			__libcrunch_cache_bump(cache, i);
+			return out;
 		}
 	}
 	__libcrunch_check_cache_sanity(cache);
@@ -290,41 +295,38 @@ extern inline struct uniqtype *(__attribute__((always_inline,gnu_inline,used)) _
 	struct uniqtype *retval = (struct uniqtype *)(void*)0;
 #ifndef LIBALLOCS_NOOP_INLINES
 	struct __libcrunch_memrange_cache *cache = &__libcrunch_ool_cache;
+	struct __libcrunch_memrange_cache_entry_s entry;
 	unsigned char i;
 	__libcrunch_check_cache_sanity(cache);
 	for (i = 1; i <= cache->max_pos; ++i)
 	{
-		if (cache->validity & (1u<<(i-1)))
+		/* We're looking for not only a range match, but a
+		 * "start match"
+		 * where we can extract the type of the thing starting at the query address. */
+		if (__libcrunch_cache_read_entry_spanning(cache, i, obj, &entry))
 		{
-			/* We're looking for not only a range match, but a
-			 * "start match"
-			 * where we can extract the type of the thing starting at the query address. */
-			if ((char*) obj >= (char*)cache->entries[i].range_base
-					&& (char*) obj < (char*)cache->entries[i].range_limit)
+			/* We don't have a query period.
+			 * We don't care how big the pointed-to thing is, as long as it
+			 * starts at the address we gave. */
+			if (QUERY_START_MATCHES_TOPLEVEL_RANGE(entry, obj)
+				/* Our type is the cached range's element type, but we only know that if the offset
+				 * is zero and the type is nonnull. */
+				&& entry.offset_to_t == 0)
 			{
-				/* We don't have a query period.
-				 * We don't care how big the pointed-to thing is, as long as it
-				 * starts at the address we gave. */
-				if (QUERY_START_MATCHES_TOPLEVEL_RANGE(cache->entries[i], obj)
-					/* Our type is the cached range's element type, but we only know that if the offset
-					 * is zero and the type is nonnull. */
-					&& cache->entries[i].offset_to_t == 0)
-				{
-					retval = LIBCRUNCH_CACHE_ENTRY_TYPE(cache->entries[i]);
-					break;
-				}
-				else if (QUERY_START_MATCHES_OFFSET_RANGE_SINGLETON(cache->entries[i], obj))
-				{
-					/* Our type is the offset range type */
-					retval = LIBCRUNCH_CACHE_ENTRY_TYPE(cache->entries[i]);
-					break;
-				}
-				else if (QUERY_START_MATCHES_OFFSET_RANGE_ARRAY(cache->entries[i], obj))
-				{
-					/* Our type is the array element type. */
-					retval = UNIQTYPE_QD_ARRAY_ELEMENT_TYPE(cache->entries[i].t);
-					break;
-				}
+				retval = LIBCRUNCH_CACHE_ENTRY_TYPE(entry);
+				break;
+			}
+			else if (QUERY_START_MATCHES_OFFSET_RANGE_SINGLETON(entry, obj))
+			{
+				/* Our type is the offset range type */
+				retval = LIBCRUNCH_CACHE_ENTRY_TYPE(entry);
+				break;
+			}
+			else if (QUERY_START_MATCHES_OFFSET_RANGE_ARRAY(entry, obj))
+			{
+				/* Our type is the array element type. */
+				retval = UNIQTYPE_QD_ARRAY_ELEMENT_TYPE(entry.t);
+				break;
 			}
 		}
 	}
@@ -373,15 +375,19 @@ extern inline void
 		.period = period,
 		.offset_to_t = offset_to_t,
 		.depth = depth,
-		.t = (unsigned long) t
+		.t = (unsigned long) t,
+		.version = c->entries[pos].version + 1
 	};
 	if (!c->max_pos) return;
 	__libcrunch_check_cache_sanity(c);
 	assert(!period || ((unsigned long) range_limit - (unsigned long) range_base) % period == 0);
 	if (c->validity & (1u<<(pos-1))) __libcrunch_trace_cache_eviction(&c->entries[pos], &new_c);
 	c->validity &= ~(1u<<(pos-1));
+	c->entries[pos].version = new_c.version;
 	__asm__ volatile ("" : : : "memory");
 	c->entries[pos] = new_c;
+	__asm__ volatile ("" : : : "memory");
+	c->entries[pos].version = new_c.version + 1;
 	__asm__ volatile ("" : : : "memory");
 	c->validity |= (1u<<(pos-1));
 	/* bump us to the top */

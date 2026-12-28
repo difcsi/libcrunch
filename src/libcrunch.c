@@ -782,6 +782,19 @@ static void cache_fake_bounds(const void *range_base, const void *range_limit, u
 	__liballocs_unlock();
 }
 
+static void uncache_entry(const struct __libcrunch_memrange_cache_entry_s *entry)
+{
+	struct __libcrunch_memrange_cache *cache = &__libcrunch_ool_cache;
+	__liballocs_lock();
+	for (unsigned i = 1; i <= cache->max_pos; ++i)
+	{
+		if ((cache->validity & (1u<<(i-1))) && cache->entries[i].version == entry->version
+			&& cache->entries[i].range_base == entry->range_base
+			&& cache->entries[i].range_limit == entry->range_limit) __libcrunch_cache_invalidate(cache, i);
+	}
+	__liballocs_unlock();
+}
+
 static _Bool is_address(const void *ptr)
 {
 	return ptr && (uintptr_t) ptr < (1ul << USER_ADDRESS_BITS);
@@ -807,15 +820,13 @@ void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bou
 	struct big_allocation *b;
 	struct allocator *a = __liballocs_leaf_allocator_for(ptr, &b);
 	if (!a || !a->is_cacheable) return;
-	__libcrunch_bounds_t from_cache = __fetch_bounds_from_cache(ptr, ptr, t, t->pos_maxoff);
+	struct __libcrunch_memrange_cache_entry_s hit;
+	__libcrunch_bounds_t from_cache = __fetch_bounds_and_entry_from_cache(ptr, ptr, t, t->pos_maxoff, &hit);
 	if (!__libcrunch_bounds_invalid(from_cache, ptr))
 	{
-		struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_range(&__libcrunch_ool_cache, ptr);
-		if (!hit || hit->depth == 0 || __libcrunch_get_limit(from_cache, ptr) == (void*) -1
+		if (__libcrunch_get_limit(from_cache, ptr) == (void*) -1 || hit.depth == 0
 			|| __libcrunch_valid_bounds_equal(from_cache, ptr_bounds)) return;
-		__liballocs_lock();
-		__libcrunch_cache_invalidate(&__libcrunch_ool_cache, hit - &__libcrunch_ool_cache.entries[0]);
-		__liballocs_unlock();
+		uncache_entry(&hit);
 	}
 	cache_bounds(__libcrunch_get_base(ptr_bounds, ptr), __libcrunch_get_limit(ptr_bounds, ptr),
 			t->pos_maxoff, 0, t, 1 /* HACK FIXME */);
@@ -3064,8 +3075,9 @@ static __libcrunch_bounds_t fetch_bounds(const void *ptr, const void *derived_pt
 	}
 	if (is_char_type(t))
 	{
+		struct __libcrunch_memrange_cache_entry_s entry;
 		struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_type(
-			&__libcrunch_ool_cache, ptr, t);
+			&__libcrunch_ool_cache, ptr, t, &entry);
 		if (hit && hit->period == 1) return __make_bounds(
 			(unsigned long) hit->range_base, (unsigned long) hit->range_limit);
 	}
@@ -3095,13 +3107,12 @@ static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqt
 		|| t->pos_maxoff == UNIQTYPE_POS_MAXOFF_UNBOUNDED) return fetch_bounds(ptr, ptr, t, site);
 	struct bounds_query q;
 	struct range before;
-	__libcrunch_bounds_t after = __fetch_bounds_from_cache(ptr, ptr, t, t->pos_maxoff);
+	struct __libcrunch_memrange_cache_entry_s hit;
+	__libcrunch_bounds_t after = __fetch_bounds_and_entry_from_cache(ptr, ptr, t, t->pos_maxoff, &hit);
 	_Bool is_cached = !__libcrunch_bounds_invalid(after, ptr);
 	++__libcrunch_fetch_bounds_called;
 	if (is_cached && __libcrunch_get_limit(after, ptr) == (void*) -1) return after;
-	struct __libcrunch_memrange_cache_entry_s *hit = is_cached
-		? __libcrunch_memrange_cache_lookup_range(&__libcrunch_ool_cache, ptr) : NULL;
-	_Bool is_whole = hit && hit->depth == 0, is_block_start = 0;
+	_Bool is_whole = is_cached && hit.depth == 0, is_block_start = 0;
 	if (!is_whole)
 	{
 		++__libcrunch_fetch_bounds_missed_cache;
@@ -3355,14 +3366,14 @@ void __libcrunch_ool_check_cache_sanity(struct __libcrunch_memrange_cache *cache
 	__libcrunch_check_cache_sanity(cache);
 }
 
-struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_type(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t)
+struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_type(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t, struct __libcrunch_memrange_cache_entry_s *out)
 {
-	return __libcrunch_memrange_cache_lookup_with_type(cache, obj, t);
+	return __libcrunch_memrange_cache_lookup_with_type(cache, obj, t, out);
 }
 
-struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_size(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t, unsigned sz)
+struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_size(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t, unsigned sz, struct __libcrunch_memrange_cache_entry_s *out)
 {
-	return __libcrunch_memrange_cache_lookup_with_size(cache, obj, sz);
+	return __libcrunch_memrange_cache_lookup_with_size(cache, obj, sz, out);
 }
 
 struct uniqtype * __libcrunch_ool_get_cached_object_type(const void *addr)
