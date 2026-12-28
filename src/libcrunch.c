@@ -2143,6 +2143,8 @@ int __can_hold_pointer_internal(const void *obj, const void *value)
 	int d;
 	struct uniqtype *ultimate_pointee_type;
 	_Bool is_generic;
+	_Bool value_is_one_past;
+	const void *value_element;
 	// we're not storing to a pointer, so not a lot we can do
 	// (FIXME: until we can specialize a raw-bytes or 'a allocation into pointers...)
 	if (distance_traversed != obj_target_offset_within_uniqtype
@@ -2166,16 +2168,23 @@ int __can_hold_pointer_internal(const void *obj, const void *value)
 
 	/* If we got here, we're going to have to understand `value',
 	 * whether we're generic or not. */
-	if (__libcrunch_ptr_trap_bits(value) == LIBCRUNCH_TRAP_ONE_PAST)
+	value_is_one_past = __libcrunch_ptr_trap_bits(value) == LIBCRUNCH_TRAP_ONE_PAST;
+	value = value_element = (const void *) __libcrunch_detrap(value);
+	if (value_is_one_past)
 	{
-		value = (const char *) __libcrunch_untrap(value, LIBCRUNCH_TRAP_ONE_PAST)
-			- UNIQTYPE_SIZE_IN_BYTES(UNIQTYPE_POINTEE_TYPE(type_of_pointer_being_stored_to));
+		struct uniqtype *pointee_type = UNIQTYPE_POINTEE_TYPE(type_of_pointer_being_stored_to);
+		if (UNIQTYPE_IS_SUBPROGRAM_TYPE(pointee_type)) goto can_hold_pointer_failed;
+		if (!UNIQTYPE_HAS_KNOWN_LENGTH(pointee_type))
+		{
+			++checks_aborted_unknown_storage;
+			return 1;
+		}
+		value_element = (const char *) value - UNIQTYPE_SIZE_IN_BYTES(pointee_type);
 	}
-	else value = (const void *) __libcrunch_detrap(value);
 	{
-		DO_QUERY(value)
+		DO_QUERY(value_element)
 		DO_PRECISIFY(alloc_uniqtype, alloc_start, alloc_size_bytes, a)
-		INIT_SUBOBJ_SEARCH(value)
+		INIT_SUBOBJ_SEARCH(value_element)
 		value_pointee_a = a;
 		value_pointee_alloc_start = alloc_start;
 		value_pointee_alloc_size_bytes = alloc_size_bytes;
