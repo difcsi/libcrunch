@@ -25,6 +25,7 @@ struct thread
 	union { void *(*pthread)(void *); thrd_start_t c11; } start;
 	void *arg;
 	size_t bounds_stack_size;
+	void (*unmap)(struct thread *t);
 	sigset_t mask;
 	_Bool has_mask_from_attr;
 	unsigned destructor_rounds;
@@ -81,7 +82,7 @@ static void block_asynchronous_signals(sigset_t *old)
 	pthread_sigmask(SIG_BLOCK, &set, old);
 }
 
-static void unmap_thread(struct thread *t)
+static void unmap(struct thread *t)
 {
 	raw_munmap((char *) (t + 1) - t->bounds_stack_size, t->bounds_stack_size);
 }
@@ -117,7 +118,7 @@ static void end_thread(void *arg)
 	}
 	block_asynchronous_signals(NULL);
 	__bounds_sp = NULL;
-	unmap_thread(t);
+	t->unmap(t);
 }
 
 static void make_thread_keys(void)
@@ -151,6 +152,7 @@ static struct thread *new_thread(const pthread_attr_t *attr, void *arg, sigset_t
 	struct thread *t = end - 1;
 	t->arg = arg;
 	t->bounds_stack_size = size;
+	t->unmap = unmap;
 #if __GLIBC_PREREQ(2, 32)
 	t->has_mask_from_attr = attr && 0 == pthread_attr_getsigmask_np(attr, &t->mask);
 #endif
@@ -163,29 +165,33 @@ static struct thread *new_thread(const pthread_attr_t *attr, void *arg, sigset_t
 static int finish_creating(struct thread *t, const sigset_t *old_mask, int ret)
 {
 	pthread_sigmask(SIG_SETMASK, old_mask, NULL);
-	if (ret != 0) unmap_thread(t);
+	if (ret != 0) t->unmap(t);
 	return ret;
 }
 
-static void start_thread(struct thread *t)
+static struct thread start_thread(struct thread *t)
 {
-	__bounds_sp = (unsigned long *) t - 1;
-	remember_thread(thread_key, t);
-	if (!t->has_mask_from_attr) pthread_sigmask(SIG_SETMASK, &t->mask, NULL);
+	struct thread copy = *t;
+	if (__bounds_sp) t->unmap(t);
+	else
+	{
+		__bounds_sp = (unsigned long *) t - 1;
+		remember_thread(thread_key, t);
+	}
+	if (!copy.has_mask_from_attr) pthread_sigmask(SIG_SETMASK, &copy.mask, NULL);
+	return copy;
 }
 
 void *__libcrunch_run_pthread(void *arg)
 {
-	struct thread *t = arg;
-	start_thread(t);
-	return t->start.pthread(t->arg);
+	struct thread t = start_thread(arg);
+	return t.start.pthread(t.arg);
 }
 
 int __libcrunch_run_c11_thread(void *arg)
 {
-	struct thread *t = arg;
-	start_thread(t);
-	return t->start.c11(t->arg);
+	struct thread t = start_thread(arg);
+	return t.start.c11(t.arg);
 }
 
 static void *find_next(const char *name)
