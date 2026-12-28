@@ -2643,18 +2643,6 @@ static _Bool is_array_of_one(struct uniqtype *u)
 		&& u->pos_maxoff != 0 && UNIQTYPE_HAS_KNOWN_LENGTH(u);
 }
 
-static _Bool ends_in_array_of_one(struct uniqtype *u)
-{
-	if (!UNIQTYPE_IS_COMPOSITE_TYPE(u)) return is_array_of_one(u);
-	unsigned long last = offset_of_last_member(u);
-	for (unsigned i = 0; i < UNIQTYPE_COMPOSITE_MEMBER_COUNT(u); ++i)
-	{
-		struct uniqtype_rel_info *m = &u->related[i];
-		if (m->un.memb.ptr && m->un.memb.off == last && ends_in_array_of_one(m->un.memb.ptr)) return 1;
-	}
-	return 0;
-}
-
 static _Bool is_sum_of_sizes(struct uniqtype *u)
 {
 	static const char prefix[] = "dumpallocs_synthetic_";
@@ -2666,7 +2654,7 @@ static struct uniqtype *type_at_start(const struct bounds_query *q)
 	struct uniqtype *u = q->alloc_uniqtype;
 	if (UNIQTYPE_IS_ARRAY_TYPE(u)) u = UNIQTYPE_ARRAY_ELEMENT_TYPE(u);
 	struct uniqtype *first_t = u && UNIQTYPE_COMPOSITE_MEMBER_COUNT(u) > 1 ? u->related[0].un.memb.ptr : NULL;
-	return first_t && UNIQTYPE_IS_COMPOSITE_TYPE(first_t) && ends_in_array_of_one(first_t) && is_sum_of_sizes(u) ? first_t : u;
+	return first_t && UNIQTYPE_IS_COMPOSITE_TYPE(first_t) && is_sum_of_sizes(u) ? first_t : u;
 }
 
 typedef void last_array_fn(const struct bounds_query *q, struct range array, struct uniqtype *element_t,
