@@ -844,6 +844,11 @@ __libcrunch_check_init();
 		&alloc_site); \
 	 \
 	if (__builtin_expect(err != NULL, 0)) goto out; /* liballocs has already counted this abort */ \
+	if (__builtin_expect(!alloc_uniqtype, 0)) \
+	{ \
+		++__liballocs_aborted_unknown_storage; \
+		goto out; \
+	} \
 
 #define DO_PRECISIFY(alloc_uniqtype, alloc_start, alloc_size_bytes, allocator) \
 	if (alloc_uniqtype && LIBCRUNCH_MAKE_PRECISE_FN(alloc_uniqtype)) \
