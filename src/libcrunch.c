@@ -197,6 +197,7 @@ unsigned long __libcrunch_aborted_init;
 unsigned long __libcrunch_trivially_succeeded;
 #endif
 unsigned long __libcrunch_aborted_typestr;
+static unsigned long checks_aborted_unknown_storage;
 unsigned long __libcrunch_succeeded_by_specialization;
 unsigned long __libcrunch_failed;
 unsigned long __libcrunch_failed_in_alloc;
@@ -256,9 +257,9 @@ static void print_libcrunch_exit_summary(void)
 	fprintf(crunch_stream_err, "       trivially passed:                   % 11ld\n", __libcrunch_trivially_succeeded);
 #endif
 #ifdef LIBCRUNCH_EXTENDED_COUNTS
-	fprintf(crunch_stream_err, "       remaining                           % 11ld\n", __libcrunch_begun - (__libcrunch_trivially_succeeded + __liballocs_aborted_unknown_storage + __libcrunch_aborted_typestr + __libcrunch_aborted_init));
+	fprintf(crunch_stream_err, "       remaining                           % 11ld\n", __libcrunch_begun - (__libcrunch_trivially_succeeded + checks_aborted_unknown_storage + __libcrunch_aborted_typestr + __libcrunch_aborted_init));
 #else
-	fprintf(crunch_stream_err, "       remaining                           % 11ld\n", __libcrunch_begun - (__liballocs_aborted_unknown_storage + __libcrunch_aborted_typestr));
+	fprintf(crunch_stream_err, "       remaining                           % 11ld\n", __libcrunch_begun - (checks_aborted_unknown_storage + __libcrunch_aborted_typestr));
 #endif	
 	fprintf(crunch_stream_err, "------------------------------------------------------\n");
 	fprintf(crunch_stream_err, "   succeeded by specialization:            % 11ld\n", __libcrunch_succeeded_by_specialization);
@@ -843,9 +844,15 @@ __libcrunch_check_init();
 		&alloc_uniqtype, \
 		&alloc_site); \
 	 \
-	if (__builtin_expect(err != NULL, 0)) goto out; /* liballocs has already counted this abort */ \
+	if (__builtin_expect(err != NULL, 0)) \
+	{ \
+		/* liballocs has already counted this abort */ \
+		if (err == &__liballocs_err_object_of_unknown_storage) ++checks_aborted_unknown_storage; \
+		goto out; \
+	} \
 	if (__builtin_expect(!alloc_uniqtype, 0)) \
 	{ \
+		++checks_aborted_unknown_storage; \
 		++__liballocs_aborted_unknown_storage; \
 		goto out; \
 	} \
