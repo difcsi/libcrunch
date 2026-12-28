@@ -98,6 +98,7 @@ endif
 # linked in the fastest possible way.
 libcrunch_preload.so: LDFLAGS += $(FINAL_LDFLAGS)
 libcrunch_preload.so: LDFLAGS += -Wl,--wrap,__notify_copy
+libcrunch_preload.so: LDFLAGS += -Wl,--wrap,memcpy -Wl,--wrap,memmove
 
 # --exclude-libs hides the private malloc's symbols in our output .so,
 # so that they don't override anything in the rest of the program.
@@ -150,13 +151,13 @@ liballocs_preload_renamed.a: $(ALLOCS_OUT)/liballocs_preload.a liballocs_cache.o
 
 PRELOAD_WHOLE_ARCHIVES := liballocs_preload_renamed.a $(ALLOCS_OUT)/dlmalloc.a $(LIBRUNT_OUT)/librunt_preload.a
 libcrunch_preload.so libcrunch_stubs.so: LDLIBS += -lz -Wl,--no-as-needed -ldl $(LIBUNWIND_LDLIBS) -lpthread
-libcrunch_preload.so: libcrunch.o cache.o placement.o $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBALLOCS)/src/private-malloc-wrapped.lds \
+libcrunch_preload.so: libcrunch.o cache.o copy.o placement.o $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBALLOCS)/src/private-malloc-wrapped.lds \
   $(PRELOAD_WHOLE_ARCHIVES) $(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A)
 	$(CC) $(CFLAGS) -shared -o "$@" $(filter %.o %.lds,$+) $(LDFLAGS) \
 -Wl,--whole-archive $(PRELOAD_WHOLE_ARCHIVES) -Wl,--no-whole-archive \
 $(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A) $(LDLIBS)
 
-libcrunch_preload.a: libcrunch.o cache.o $(LIBALLOCS)/lib/liballocs_preload.a
+libcrunch_preload.a: libcrunch.o cache.o copy.o $(LIBALLOCS)/lib/liballocs_preload.a
 	$(AR) r "$@" $+
 
 stubs.o: CFLAGS += -fPIC 

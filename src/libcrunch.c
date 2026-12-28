@@ -2308,39 +2308,15 @@ out:
 	return 1; // fail, but program continues
 }
 extern void __real___notify_copy(void *dest, const void *src, size_t n);
-void **__libcrunch_ool_base_stored_addr(void *const *stored_ptr_addr);
-unsigned *__libcrunch_ool_size_stored_addr(void *const *stored_ptr_addr);
 void __wrap___notify_copy(void *dest, const void *src, size_t n)
 {
-	/* Do nothing if the shadow space is not initialized. */
-	/* WEIRD. If I replace "goto out" with "return dest" here, 
-	 * gcc 4.9.2 miscompiles this by returning 0 (xor eax,eax).
-	 * HACK around this with an "out" label for now. */
-	if (!__libcrunch_bounds_bases_region_00) goto out;
-	static void *(*orig_memmove)(void *, const void *, size_t);
-	
-	// HACK: a bit stronger -- WHY? this breaks Softbound emulation unless we do the init here
-	// if (!__libcrunch_is_initialized) goto out;
 	/* A realloc, memcpy, memmove or similar operation is moving some data. 
 	 * Make sure we
 	 * -- move its metadata;
 	 * -- FIXME: check the type-correctness of the copy.
 	 */
-	if (!orig_memmove)
-	{
-		/* NOTE: memmove is an IFUNC symbol on glibc.
-		 * So fake_dlsym is invoking the ifunc for us. */
-		orig_memmove = fake_dlsym(RTLD_NEXT, "memmove");
-	}
-	orig_memmove(__libcrunch_ool_base_stored_addr(dest), 
-		__libcrunch_ool_base_stored_addr(src),
-		n);
-	
-	orig_memmove(__libcrunch_ool_size_stored_addr(dest), 
-		__libcrunch_ool_size_stored_addr(src),
-		n * sizeof (unsigned) / sizeof (void*));
-
-out:
+	/* Do nothing if the shadow space is not initialized. */
+	if (__libcrunch_bounds_bases_region_00) __copy_shadow_bounds(dest, src, n);
 	__real___notify_copy(dest, src, n);
 }
 

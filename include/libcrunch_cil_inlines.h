@@ -1368,6 +1368,29 @@ extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __
 	*(SIZE_STORED(stored_pointer_addr)) = (unsigned) val_bounds.size;
 }
 
+extern inline void (__attribute__((always_inline,gnu_inline,used)) __copy_shadow_bounds)(void *dest, const void *src, unsigned long n);
+extern inline void (__attribute__((always_inline,gnu_inline,used)) __copy_shadow_bounds)(void *dest __attribute__((unused)), const void *src __attribute__((unused)), unsigned long n __attribute__((unused)))
+{
+#ifndef LIBCRUNCH_NO_SHADOW_SPACE
+	unsigned long skip = -(unsigned long) dest % sizeof (void*);
+	if (((unsigned long) dest - (unsigned long) src) % sizeof (void*) != 0 || n < skip) return;
+	void **to = (void **) ((char *) dest + skip);
+	void **from = (void **) ((char *) src + skip);
+	unsigned long count = (n - skip) / sizeof (void*);
+	unsigned long i;
+	for (i = 0; i < count; ++i)
+	{
+		unsigned long pos = to <= from ? i : count - 1 - i;
+		unsigned size = *SIZE_STORED(from + pos);
+		if (size != 0 || *SIZE_STORED(to + pos) != 0)
+		{
+			*BASE_STORED(to + pos) = *BASE_STORED(from + pos);
+			*SIZE_STORED(to + pos) = size;
+		}
+	}
+#endif
+}
+
 extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __store_pointer_nonlocal)
 			(const void **dest, const void *val, __libcrunch_bounds_t val_bounds, 
 				struct uniqtype *val_pointee_type);

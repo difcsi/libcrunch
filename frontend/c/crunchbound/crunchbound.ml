@@ -63,6 +63,7 @@ type helperFunctionsRecord = {
  mutable fetchBoundsInl : fundec;
  mutable fetchBoundsOol : fundec;
  mutable fetchBoundsFull : fundec;
+ mutable copyShadowBounds : fundec;
  mutable prefillCacheHint : fundec;
  mutable makeBounds : fundec; 
  mutable pushLocalArgumentBounds : fundec; 
@@ -105,6 +106,8 @@ let varIsOurs vi = stringStartsWith vi.vname "__liballocs_"
               || stringEndsWith vi.vdecl.file "malloc-meta.h"
 
 let isBuiltin vi = Hashtbl.mem Cil.builtinFunctions vi.vname || stringStartsWith vi.vname "__builtin_"
+
+let isMemcpy vi = List.mem vi.vname ["memcpy"; "__builtin_memcpy"; "__builtin___memcpy_chk"]
 
 let instrLoc (maybeInst : Cil.instr option) =
    match maybeInst with 
@@ -1704,6 +1707,7 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
      fetchBoundsInl = emptyFunction "__fetch_bounds_inl";
      fetchBoundsOol = emptyFunction (if !noObjectTypeInfo then "__fetch_bounds_ool_via_dladdr" else "__fetch_bounds_ool");
      fetchBoundsFull = emptyFunction "__fetch_bounds_full";
+     copyShadowBounds = emptyFunction "__copy_shadow_bounds";
      prefillCacheHint = emptyFunction "__prefill_cache_hint";
      makeBounds = emptyFunction "__make_bounds";
      pushLocalArgumentBounds = emptyFunction "__push_local_argument_bounds";
@@ -1774,6 +1778,15 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
                                    ("maybe_loaded_from", voidPtrPtrType, []);
                                    ("t", TPtr(findStructTypeByName enclosingFile.globals "uniqtype", []), [])
                                  ], 
+                            false, []))
+    ;
+    helperFunctions.copyShadowBounds <- findOrCreateExternalFunctionInFile 
+                            enclosingFile "__copy_shadow_bounds" (TFun(voidType,
+                            Some [
+                                   ("dest", voidPtrType, []);
+                                   ("src", voidConstPtrType, []);
+                                   ("n", ulongType, [])
+                                 ],
                             false, []))
     ;
     helperFunctions.prefillCacheHint <- findOrCreateExternalFunctionInFile 
@@ -3348,9 +3361,16 @@ class crunchBoundVisitor = fun enclosingFile ->
                             ) else []
                         )
                         in
+                        let copyBoundsInstructions = match (calledE, es) with
+                            (Lval(Var(fvi), NoOffset), destE :: srcE :: nE :: _) when isMemcpy fvi ->
+                                [Call(None, Lval(Var(helperFunctions.copyShadowBounds.svar), NoOffset),
+                                    [destE; srcE; nE], instrLoc !currentInst, instrLoc !currentInst)]
+                          | _ -> []
+                        in
                         boundsSaveInstrs @ 
                             boundsPassInstructions @ 
                             boundsPushCookieInstructions @
+                            copyBoundsInstructions @
                             newChangedInstrs @ 
                             returnBoundsPeekOrStoreInstructions @ 
                             boundsCleanupInstructions
