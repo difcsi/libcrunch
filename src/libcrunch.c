@@ -365,6 +365,7 @@ static void fill_separated_words(const char **out, const char *str, char sep, un
                   MSGCHAR(DECCHAR((a / 10) % 10)); \
                   MSGCHAR(DECCHAR((a) % 10)); \
 
+#define USER_ADDRESS_BITS 47
 static __thread _Bool did_fixup;
 void try_register_fixup(int regnum, mcontext_t *p_mcontext)
 {
@@ -400,6 +401,7 @@ void try_register_fixup(int regnum, mcontext_t *p_mcontext)
 	}
 	#undef CASE
 	
+	if (__libcrunch_detrap((const void *) *p_savedval) >= (1ul << USER_ADDRESS_BITS)) return;
 	switch (*p_savedval >> LIBCRUNCH_TRAP_TAG_SHIFT) // FIXME: high addrs need handling
 	{
 		case LIBCRUNCH_TRAP_ONE_PAST:
