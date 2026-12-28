@@ -855,7 +855,8 @@ __libcrunch_check_init();
 	{ \
 		/* HACK: special-case to avoid overheads of 1-element array type creation */ \
 		if (LIBCRUNCH_MAKE_PRECISE_FN(alloc_uniqtype) == __liballocs_make_array_precise_with_memory_bounds && \
-			1 == (alloc_size_bytes / alloc_uniqtype->pos_maxoff)) \
+			(UNIQTYPE_ARRAY_ELEMENT_TYPE(alloc_uniqtype)->pos_maxoff == 0 || \
+			1 == (alloc_size_bytes / alloc_uniqtype->pos_maxoff))) \
 		{ \
 			alloc_uniqtype = UNIQTYPE_ARRAY_ELEMENT_TYPE(alloc_uniqtype); \
 		} \
@@ -1194,7 +1195,8 @@ int __is_a_internal(const void *obj, const void *arg)
 	 * If a heap block is an __ARRn of X, and X is abstract, we want to match X.
 	 * But we might have terminated on a subobject of X.
 	 */
-	if (0 == ((char*) obj - (char*) alloc_start) % UNIQTYPE_SIZE_IN_BYTES(test_uniqtype))
+	if (UNIQTYPE_SIZE_IN_BYTES(test_uniqtype) != 0
+		&& 0 == ((char*) obj - (char*) alloc_start) % UNIQTYPE_SIZE_IN_BYTES(test_uniqtype))
 	{
 		success = try_specialize_memrange_type(
 			alloc_uniqtype,
