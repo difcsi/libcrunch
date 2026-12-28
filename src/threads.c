@@ -87,15 +87,22 @@ static void unmap(struct thread *t)
 	raw_munmap((char *) (t + 1) - t->bounds_stack_size, t->bounds_stack_size);
 }
 
-static void remember_thread(pthread_key_t key, struct thread *t)
+static void say_that_stacks_stay_mapped(void)
 {
-	static const char msg[] = "libcrunch: no memory or no pthread key left to unmap a thread's bounds stack when it ends, so it stays mapped\n";
-	if (0 != pthread_setspecific(key, t)) raw_write(2, msg, sizeof msg - 1);
+	static const char msg[] = "libcrunch: the bounds stacks of some threads stay mapped after they end: "
+		"no memory, or the program uses nearly all pthread keys; delete keys it doesn't need\n";
+	static _Bool has_said;
+	if (!__atomic_exchange_n(&has_said, 1, __ATOMIC_RELAXED)) raw_write(2, msg, sizeof msg - 1);
 }
 
-static _Bool have_later_keys_data(void)
+static void remember_thread(pthread_key_t key, struct thread *t)
 {
-	for (pthread_key_t key = thread_key + 1; key < last_key; ++key)
+	if (0 != pthread_setspecific(key, t)) say_that_stacks_stay_mapped();
+}
+
+static _Bool have_data(pthread_key_t first, pthread_key_t end)
+{
+	for (pthread_key_t key = first; key < end; ++key)
 	{
 		if (pthread_getspecific(key)) return 1;
 	}
@@ -111,9 +118,14 @@ static void end_thread(void *arg)
 		remember_thread(thread_key, t);
 		return;
 	}
-	if (t->destructor_rounds == PTHREAD_DESTRUCTOR_ITERATIONS && have_later_keys_data())
+	if (t->destructor_rounds == PTHREAD_DESTRUCTOR_ITERATIONS && have_data(thread_key + 1, last_key))
 	{
 		remember_thread(last_key, t);
+		return;
+	}
+	if (have_data(last_key + 1, PTHREAD_KEYS_MAX))
+	{
+		say_that_stacks_stay_mapped();
 		return;
 	}
 	block_asynchronous_signals(NULL);
