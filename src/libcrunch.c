@@ -2655,6 +2655,7 @@ static struct liballocs_err *query_for_bounds(const void *obj, struct bounds_que
 	if (!alloc_uniqtype) alloc_uniqtype = pointer_to___uniqtype__signed_char;
 	_Bool is_array = LIBCRUNCH_MAKE_PRECISE_FN(alloc_uniqtype) == __liballocs_make_array_precise_with_memory_bounds;
 	DO_PRECISIFY(alloc_uniqtype, alloc_start, alloc_size_bytes, a)
+	if (!alloc_uniqtype) alloc_uniqtype = pointer_to___uniqtype__signed_char;
 	q->alloc_start = alloc_start;
 	q->alloc_limit = (const char *) alloc_start + alloc_size_bytes;
 	q->alloc_uniqtype = alloc_uniqtype;
