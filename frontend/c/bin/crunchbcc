@@ -93,11 +93,7 @@ class CrunchBCC(CrunchCC):
               + (["--skip-secondary-split"] if "-DLIBCRUNCH_NO_SPLIT_PATH" in defines else [])
         else:
             self.debugMsg("No source files, or not all (only %d) are C files\n" % len(sourceFiles))
-            unchecked = [f for f in sourceFiles if f.lang == "c" or f.endswith(".c")]
-            others = [f for f in sourceFiles if f not in unchecked]
-            if unchecked:
-                sys.stderr.write("%s: warning: not checking %s, because the same command compiles %s, which isn't C; use a separate command for each language\n" \
-                    % (os.path.basename(sys.argv[0]), ", ".join(unchecked), ", ".join(others)))
+            self.warnOfUncheckedFiles(sourceFiles)
         
         return AllocsCC.getCillyArgs(self, sourceFiles) + \
             defines + includeArgs
