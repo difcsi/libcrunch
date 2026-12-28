@@ -1327,7 +1327,7 @@ extern inline void **(__attribute__((always_inline,gnu_inline/*,pure,__const__*/
 	//__asm__ ("mov $0x70, %0 \n"
 	//		 "shl $0x28, %0 \n"
 	//		 "xor %1, %0 \n": "=r"(ret) : "r"(ptr));
-	return (void**)((0x70ul << 0x28) ^ (unsigned long) ptr);
+	return (void**)((0x70ul << 0x28) ^ __libcrunch_detrap(ptr));
 	//return ret;
 }
 extern inline unsigned *(__attribute__((always_inline,gnu_inline/*,pure,__const__*/)) __libcrunch_size_stored_loc)(void *ptr)
@@ -1337,7 +1337,7 @@ extern inline unsigned *(__attribute__((always_inline,gnu_inline/*,pure,__const_
 	//__asm__ ("mov $0x08, %0 \n"
 	//		 "shl $0x28, %0 \n"
 	//		 "add %1, %0 \n": "=r"(ret) : "r"(((unsigned long) ptr)>>1));
-	return (unsigned *)((0x08ul << 0x28) + (((unsigned long) ptr)>>1));
+	return (unsigned *)((0x08ul << 0x28) + (__libcrunch_detrap(ptr)>>1));
 	//return ret;
 }
 
