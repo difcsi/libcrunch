@@ -1376,23 +1376,41 @@ extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __
 	*(SIZE_STORED(stored_pointer_addr)) = (unsigned) val_bounds.size;
 }
 
+#define LIBCRUNCH_FOR_EACH_SHADOWED_RANGE(f) \
+	f(0x000000000000ul, 0x055555556000ul) \
+	f(0x2aaaaaaab000ul, 0x300000000000ul) \
+	f(0x555555556000ul, 0x565555556000ul) \
+	f(0x7aaaaaaab000ul, 0x800000000000ul)
+
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_has_shadow)(unsigned long addr, unsigned long n);
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_has_shadow)(unsigned long addr, unsigned long n)
+{
+#define range_contains(begin, end) \
+	|| (n <= (end) - (begin) && addr - (begin) <= (end) - (begin) - n)
+	return 0 LIBCRUNCH_FOR_EACH_SHADOWED_RANGE(range_contains);
+#undef range_contains
+}
+
 extern inline void (__attribute__((always_inline,gnu_inline,used)) __copy_shadow_bounds)(void *dest, const void *src, unsigned long n);
 extern inline void (__attribute__((always_inline,gnu_inline,used)) __copy_shadow_bounds)(void *dest __attribute__((unused)), const void *src __attribute__((unused)), unsigned long n __attribute__((unused)))
 {
 #ifndef LIBCRUNCH_NO_SHADOW_SPACE
-	unsigned long skip = -(unsigned long) dest % sizeof (void*);
-	if (((unsigned long) dest - (unsigned long) src) % sizeof (void*) != 0 || n < skip) return;
-	void **to = (void **) ((char *) dest + skip);
-	void **from = (void **) ((char *) src + skip);
+	unsigned long dest_addr = __libcrunch_detrap(dest);
+	unsigned long src_addr = __libcrunch_detrap(src);
+	unsigned long skip = -dest_addr % sizeof (void*);
+	if (n < skip || !__libcrunch_has_shadow(dest_addr, n)) return;
+	_Bool src_has_bounds = (dest_addr - src_addr) % sizeof (void*) == 0 && __libcrunch_has_shadow(src_addr, n);
+	void **to = (void **) (dest_addr + skip);
+	void **from = (void **) (src_addr + skip);
 	unsigned long count = (n - skip) / sizeof (void*);
 	unsigned long i;
 	for (i = 0; i < count; ++i)
 	{
 		unsigned long pos = to <= from ? i : count - 1 - i;
-		unsigned size = *SIZE_STORED(from + pos);
+		unsigned size = src_has_bounds ? *SIZE_STORED(from + pos) : 0;
 		if (size != 0 || *SIZE_STORED(to + pos) != 0)
 		{
-			*BASE_STORED(to + pos) = *BASE_STORED(from + pos);
+			if (size != 0) *BASE_STORED(to + pos) = *BASE_STORED(from + pos);
 			*SIZE_STORED(to + pos) = size;
 		}
 	}

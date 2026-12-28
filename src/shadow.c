@@ -56,12 +56,7 @@ static int check_maps_cb(struct maps_entry *ent, char *linebuf, void *arg)
 		}
 	}
 	
-	if (
-		   is_in_range(0x000000000000ul, 0x055555555554ul, ent->first, ent->second - 1)
-		|| is_in_range(0x2aaaaaaab000ul, 0x2ffffffffffful, ent->first, ent->second - 1)
-		|| is_in_range(0x555555556000ul, 0x565555556000ul, ent->first, ent->second - 1)
-		|| is_in_range(0x7aaaaaaab000ul, 0x7ffffffffffful, ent->first, ent->second - 1)
-		)
+	if (__libcrunch_has_shadow(ent->first, ent->second - ent->first))
 	{
 		// okay -- we shadow these
 	}
@@ -269,21 +264,21 @@ static void init_shadow_space(void) // constructor (declared above)
 	leave_out_of_core_dumps(0x080000000000ul, 0x0aaaaaaab000ul);
 	if (!libcrunch_is_loaded && fd != -1 &&
 		*(unsigned *) __libcrunch_bounds_sizes_region_00 != 0xffffffffu) abort();
-	__libcrunch_bounds_sizes_region_2a = mmap(/* base */ (void*) 0x1d5555556000ul, 
-		/* size */ 0x22aaaaaab000ul - 0x1d5555556000ul, PROT_READ|PROT_WRITE, 
+	__libcrunch_bounds_sizes_region_2a = mmap(/* base */ (void*) 0x1d5555555000ul, 
+		/* size */ 0x22aaaaaab000ul - 0x1d5555555000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|flags|MAP_NORESERVE|MAP_FIXED, fd, 0);
-	if (__libcrunch_bounds_sizes_region_2a != (void*) 0x1d5555556000ul) abort();
-	leave_out_of_core_dumps(0x1d5555556000ul, 0x22aaaaaab000ul);
+	if (__libcrunch_bounds_sizes_region_2a != (void*) 0x1d5555555000ul) abort();
+	leave_out_of_core_dumps(0x1d5555555000ul, 0x22aaaaaab000ul);
 	__libcrunch_bounds_sizes_region_55 = mmap(/* base */ (void*) 0x32aa80000000ul,
 		/* size */ 0x332aaaaab000ul - 0x32aa80000000ul, PROT_READ|PROT_WRITE,
 		MAP_PRIVATE|flags|MAP_NORESERVE|MAP_FIXED, fd, 0);
 	if (__libcrunch_bounds_sizes_region_55 != (void*) 0x32aa80000000ul) abort();
 	leave_out_of_core_dumps(0x32aa80000000ul, 0x332aaaaab000ul);
-	__libcrunch_bounds_sizes_region_7a = mmap(/* base */ (void*) 0x455555556000ul, 
-		/* size */ 0x480000000000ul - 0x455555556000ul, PROT_READ|PROT_WRITE, 
+	__libcrunch_bounds_sizes_region_7a = mmap(/* base */ (void*) 0x455555555000ul, 
+		/* size */ 0x480000000000ul - 0x455555555000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|flags|MAP_NORESERVE|MAP_FIXED, fd, 0);
-	if (__libcrunch_bounds_sizes_region_7a != (void*) 0x455555556000ul) abort();
-	leave_out_of_core_dumps(0x455555556000ul, 0x480000000000ul);
+	if (__libcrunch_bounds_sizes_region_7a != (void*) 0x455555555000ul) abort();
+	leave_out_of_core_dumps(0x455555555000ul, 0x480000000000ul);
 
 	if (!libcrunch_is_loaded && fd != -1)
 	{
