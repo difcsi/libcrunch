@@ -965,7 +965,7 @@ extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool)(const voi
 extern __libcrunch_bounds_t (__attribute__((const)) __fetch_bounds_ool_via_dladdr)(const void *ptr, const void *derived_ptr, struct uniqtype *t);
 extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const void *ptr, struct uniqtype *t);
 extern __libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t);
-extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const void *array, const void *container, unsigned long size, struct uniqtype *t);
+extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const void *array, const void *container, unsigned long size);
 #ifdef LIBCRUNCH_NO_POINTER_TYPE_INFO
 #define __fetch_bounds_ool_to_use __fetch_bounds_ool_via_dladdr
 #else

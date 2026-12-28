@@ -1235,7 +1235,7 @@ let rec localBoundsUpdateInstrs ?doFetchOol:(doFetchOol=true) blv ptrE boundsDes
             @ [Call( Some(blv),
                    (Lval(Var(helperFunctions.boundsOfLastArray.svar),NoOffset)),
                    [ ptrE; container; sizeExpr ] @
-                       (if not !noObjectTypeInfo then [ pointeeUniqtypeExpr ] else [ elementSizeExpr; Lval(blv) ]),
+                       (if not !noObjectTypeInfo then [] else [ elementSizeExpr; Lval(blv) ]),
                    loc, loc
             )]
       | MustFetch(_) -> 
@@ -2110,7 +2110,7 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
                                   ] @ (if !noObjectTypeInfo then
                                   [ ("element_size", ulongType, []);
                                     ("container_bounds", boundsType, [])
-                                  ] else [ ("t", uniqtypePtrType, []) ])), 
+                                  ] else [])), 
                             false, []))
 
 

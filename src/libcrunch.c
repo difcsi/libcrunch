@@ -3151,19 +3151,11 @@ static _Bool runs_to_end_of_block(const struct bounds_query *q, const char *arra
 	return find_array_of_one(type_at_start(q), array - q->alloc_start, size, 1, &is_last) ? is_last : container == q->alloc_start;
 }
 
-__libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const void *array, const void *container, unsigned long size, struct uniqtype *t)
+__libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const void *array, const void *container, unsigned long size)
 {
 	__libcrunch_bounds_t declared = __make_bounds((unsigned long) array, (unsigned long) array + size);
 	if (!is_address(container)) return declared;
 	++__libcrunch_fetch_bounds_called;
-	_Bool can_cache = t && !is_char_type(t) && t->pos_maxoff != 0 && size % t->pos_maxoff == 0;
-	if (can_cache)
-	{
-		struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_type(
-			&__libcrunch_ool_cache, array, t);
-		if (hit && hit->range_base == array && hit->period == t->pos_maxoff) return __make_bounds(
-			(unsigned long) hit->range_base, (unsigned long) hit->range_limit);
-	}
 	++__libcrunch_fetch_bounds_missed_cache;
 	struct bounds_query q;
 	struct liballocs_err *err = query_for_bounds(container, &q);
@@ -3171,7 +3163,6 @@ __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const 
 	struct range r = { array, q.alloc_limit };
 	if (r.limit < r.base + size) return declared;
 	r.limit -= (r.limit - r.base) % size;
-	if (can_cache && q.a && q.a->is_cacheable) cache_bounds(r.base, r.limit, t->pos_maxoff, 0, t, 1);
 	return __make_bounds((unsigned long) r.base, (unsigned long) r.limit);
 }
 
