@@ -1645,9 +1645,8 @@ static _Bool pointer_has_degree(struct uniqtype *t, int d)
 {
 	while (d > 0)
 	{
-		if (!UNIQTYPE_IS_POINTER_TYPE(t)) return 0;
+		if (!t || !UNIQTYPE_IS_POINTER_TYPE(t)) return 0;
 		t = UNIQTYPE_POINTEE_TYPE(t);
-		assert(t);
 		--d;
 	}
 	return 1;
@@ -1657,7 +1656,7 @@ static _Bool pointer_degree_and_ultimate_pointee_type(struct uniqtype *t, int *o
 		struct uniqtype **out_ultimate_pointee_type)
 {
 	int d = 0;
-	while (UNIQTYPE_IS_POINTER_TYPE(t))
+	while (t && UNIQTYPE_IS_POINTER_TYPE(t))
 	{
 		++d;
 		t = UNIQTYPE_POINTEE_TYPE(t);
@@ -2153,7 +2152,11 @@ int __can_hold_pointer_internal(const void *obj, const void *value)
 
 	pointer_degree_and_ultimate_pointee_type(type_of_pointer_being_stored_to, &d, &ultimate_pointee_type);
 	assert(d > 0);
-	assert(ultimate_pointee_type);
+	if (!ultimate_pointee_type)
+	{
+		++checks_aborted_unknown_storage;
+		return 1;
+	}
 
 	/* Is this a generic pointer, of zero degree? */
 	is_generic = is_generic_ultimate_pointee(ultimate_pointee_type);
