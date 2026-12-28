@@ -928,7 +928,7 @@ static inline unsigned chain_cache_toplevel(
 			/* we cache the fact that it contains <test_uniqtype>s, not <array element type>s! */
 			/* offset_to_a_t */ (initial_u_addr - cur_u_addr) % array_element_type->pos_maxoff,
 			/* t */ nocache_args->test_type,
-			/* depth */ 1 /* HACK FIXME */);
+			/* depth */ array_element_type == nocache_args->test_type ? 0 : 1);
 		return 1;
 	}
 	// didn't find an array; or we may be a top-level object. Just cache that object
@@ -2986,6 +2986,9 @@ static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqt
 		}
 	}
 	if ((const char *) __libcrunch_get_base(after, ptr) != ptr) return after;
+	struct big_allocation *b;
+	if (hit && hit->depth == 0 && !was_one_past
+		&& __liballocs_leaf_allocator_for(ptr, &b) == &__default_lib_malloc_allocator) return after;
 	++__libcrunch_fetch_bounds_called;
 	++__libcrunch_fetch_bounds_missed_cache;
 	if (query_for_bounds(ptr - 1, &q)) return after;
