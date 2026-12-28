@@ -1380,7 +1380,7 @@ extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __
 #define LIBCRUNCH_FOR_EACH_SHADOWED_RANGE(f) \
 	f(0x000000000000ul, 0x055555556000ul) \
 	f(0x2aaaaaaab000ul, 0x300000000000ul) \
-	f(0x555555556000ul, 0x565555556000ul) \
+	f(0x555555554000ul, 0x565555556000ul) \
 	f(0x7aaaaaaab000ul, 0x800000000000ul)
 
 extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_has_shadow)(unsigned long addr, unsigned long n);
