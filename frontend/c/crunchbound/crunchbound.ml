@@ -107,6 +107,10 @@ let varIsOurs vi = stringStartsWith vi.vname "__liballocs_"
 
 let isBuiltin vi = Hashtbl.mem Cil.builtinFunctions vi.vname || stringStartsWith vi.vname "__builtin_"
 
+let debugging = try int_of_string (Sys.getenv "DEBUG_CC") >= 1 with Not_found | Failure _ -> false
+let debugCilStringForExp e = if debugging then expToCilString e else ""
+let debugCilStringForLval lv = if debugging then lvalToCilString lv else ""
+
 let isDeprecated vi = hasAttribute "deprecated" vi.vattr || hasAttribute "deprecated" (typeAttrs vi.vtype)
 
 let isMemcpy vi = List.mem vi.vname ["memcpy"; "__builtin_memcpy"; "__builtin___memcpy_chk"]
@@ -792,7 +796,7 @@ let rec boundsDescrForExpr e currentFuncAddressTakenLocalNames localLvalToBounds
     debug_print 1 ("Expr has no local bounds\n");
     let maybeLoadedFromLv = (
         (* getLoadedFromLv simplifiedPtrExp tempLoadExprs currentFuncAddressTakenLocalNames *) 
-        debug_print 1 ("Getting loaded-from addr for ptr expr: " ^ (expToCilString simplifiedPtrExp) ^ "\n");
+        debug_print 1 ("Getting loaded-from addr for ptr expr: " ^ (debugCilStringForExp simplifiedPtrExp) ^ "\n");
         (* Note that getStoredPtrLvalForPtrExp can see through Mem, CastE and so on. *)
         match getStoredPtrLvalForPtrExp simplifiedPtrExp wholeFile with
         |   Some(loadHost, loadOffs) ->
@@ -2273,7 +2277,7 @@ let makeShadowBoundsInitializerCalls helperFunctions enclosingFunc initializerLo
     instrsToAppend
 
 let rec initializationExprMightPointToArray e = 
-    let _ = debug_print 1 ("Might init expr " ^ (expToCilString e) ^ " point to or into an array? ") in
+    let _ = debug_print 1 ("Might init expr " ^ (debugCilStringForExp e) ^ " point to or into an array? ") in
     let res = 
     match (simplifyPtrExprs e) with
     |BinOp(PlusPI, subE1, subE2, subT) -> initializationExprMightPointToArray subE1
@@ -3025,7 +3029,7 @@ class crunchBoundVisitor = fun enclosingFile ->
                       let boundsOfStoredVal = if uncastDoesGood then
                         let maybeLoadedFromLv = (
                             debug_print 1 ("Getting loaded-from addr for ptr expr: " ^
-                             (expToCilString uncastedSrcExpr) ^ "\n");
+                             (debugCilStringForExp uncastedSrcExpr) ^ "\n");
                             match (getStoredPtrLvalForPtrExp (simplifyPtrExprs uncastedSrcExpr) enclosingFile) with
                             | Some(Var(vi), loadOffs) when (hostIsLocal (Var(vi)) !currentFuncAddressTakenLocalNames) ->
                               (* It's given us back a local lvalue as a "loaded from" lvalue.
@@ -3412,7 +3416,7 @@ class crunchBoundVisitor = fun enclosingFile ->
          * on the way back up (ChangeDoChildrenPost) *)
         let weAreUnderAddrOf = !underAddrOf
         in
-        debug_print 1 ("Descend-visiting lval " ^ (lvalToCilString outerLv) ^ "; under addr of? " ^
+        debug_print 1 ("Descend-visiting lval " ^ (debugCilStringForLval outerLv) ^ "; under addr of? " ^
             (if weAreUnderAddrOf then "yes\n" else "no\n"));
         ChangeDoChildrenPost(outerLv, fun lv -> 
             (* Now we've visited all child expressions of the lvalue, 
@@ -3450,7 +3454,7 @@ class crunchBoundVisitor = fun enclosingFile ->
                 If we're emulating SoftBound we check/hoist derefs as well as indexing.
               *)
              let hoistDeref memExpr offsetsOkayWithoutCheck =
-                debug_print 1 ("Hoisting deref of " ^ (expToCilString memExpr) ^ "\n");
+                debug_print 1 ("Hoisting deref of " ^ (debugCilStringForExp memExpr) ^ "\n");
                 (* If we're working with a Mem lvalue, it means we have a deref we 
                  * want to hoist.
                  * By construction, thanks to ChangeDoChildrenPost, any nested derefs
@@ -3491,9 +3495,9 @@ class crunchBoundVisitor = fun enclosingFile ->
              in
              let rec hoistIndexing ol lhost offsetsOkayWithoutCheck origHost prevOffsetList = 
                  let _ = debug_print 1 ("hoist indexing on" ^ 
-                    "\nlval " ^ (lvalToCilString (lhost, offsetFromList (offsetsOkayWithoutCheck @ ol))) ^
+                    "\nlval " ^ (debugCilStringForLval (lhost, offsetFromList (offsetsOkayWithoutCheck @ ol))) ^
                     "\ntype " ^ (typToString (Cil.typeOf (Lval(lhost, offsetFromList (offsetsOkayWithoutCheck @ ol))))) ^
-                    "\norig host " ^ (lvalToCilString (origHost, NoOffset)) ^
+                    "\norig host " ^ (debugCilStringForLval (origHost, NoOffset)) ^
                     "\nprev offset list " ^ (List.fold_left (fun s -> fun ox -> s ^ ", " ^ (offsetToString ox)) "" prevOffsetList)
                     ^ "\n") in let _ = flush stderr in 
                  match ol with 
@@ -3677,7 +3681,7 @@ class crunchBoundVisitor = fun enclosingFile ->
 
   method vexpr (outerE: exp) : exp visitAction = 
     debug_print 1 (("Visiting expression: " ^ (expToString outerE)) ^ "\n");
-    debug_print 1 (("CIL form: " ^ (expToCilString outerE)) ^ "\n");
+    debug_print 1 (("CIL form: " ^ (debugCilStringForExp outerE)) ^ "\n");
     let l = instrLoc !currentInst in
     match !currentFunc with
         None -> (* expression outside function *) SkipChildren
