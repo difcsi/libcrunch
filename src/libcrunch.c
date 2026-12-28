@@ -2166,6 +2166,12 @@ int __can_hold_pointer_internal(const void *obj, const void *value)
 
 	/* If we got here, we're going to have to understand `value',
 	 * whether we're generic or not. */
+	if (__libcrunch_ptr_trap_bits(value) == LIBCRUNCH_TRAP_ONE_PAST)
+	{
+		value = (const char *) __libcrunch_untrap(value, LIBCRUNCH_TRAP_ONE_PAST)
+			- UNIQTYPE_SIZE_IN_BYTES(UNIQTYPE_POINTEE_TYPE(type_of_pointer_being_stored_to));
+	}
+	else value = (const void *) __libcrunch_detrap(value);
 	{
 		DO_QUERY(value)
 		DO_PRECISIFY(alloc_uniqtype, alloc_start, alloc_size_bytes, a)
