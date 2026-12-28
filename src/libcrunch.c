@@ -3101,10 +3101,12 @@ static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqt
 	if (is_cached && __libcrunch_get_limit(after, ptr) == (void*) -1) return after;
 	struct __libcrunch_memrange_cache_entry_s *hit = is_cached
 		? __libcrunch_memrange_cache_lookup_range(&__libcrunch_ool_cache, ptr) : NULL;
-	if (!hit || hit->depth != 0)
+	_Bool is_whole = hit && hit->depth == 0, is_block_start = 0;
+	if (!is_whole)
 	{
 		++__libcrunch_fetch_bounds_missed_cache;
 		struct liballocs_err *err = query_for_bounds(ptr, &q);
+		is_block_start = !err && q.a == &__default_lib_malloc_allocator && q.alloc_start == ptr;
 		struct range larger;
 		if (!is_cached) after = fetch_bounds_from_query(&q, err, ptr, ptr, t, 1);
 		else if (!is_unknown(&q, err, ptr) && find_larger_objects_at(&q, ptr, t, &larger))
@@ -3116,8 +3118,8 @@ static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqt
 	}
 	if ((const char *) __libcrunch_get_base(after, ptr) != ptr) return after;
 	struct big_allocation *b;
-	if (hit && hit->depth == 0 && !was_one_past
-		&& __liballocs_leaf_allocator_for(ptr, &b) == &__default_lib_malloc_allocator) return after;
+	if (is_whole) is_block_start = __liballocs_leaf_allocator_for(ptr, &b) == &__default_lib_malloc_allocator;
+	if (is_block_start && !was_one_past) return after;
 	++__libcrunch_fetch_bounds_called;
 	++__libcrunch_fetch_bounds_missed_cache;
 	if (query_for_bounds(ptr - 1, &q)) return after;
