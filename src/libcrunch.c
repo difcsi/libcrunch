@@ -346,9 +346,10 @@ static void fill_separated_words(const char **out, const char *str, char sep, un
 		while (*pos == sep) ++pos;
 	} while (*pos != '\0' && n_added < max);
 }
-#define MSGLIT(s) dummy_ret = write(2, (s), sizeof (s) - 1)
-#define MSGBUF(s) dummy_ret = write(2, (s), strlen((s)))
-#define MSGCHAR(c) do { dummy_char = (c); dummy_ret = write(2, &dummy_char, 1); } while(0)
+#define MSGBUF(s) (msg_end = stpcpy(msg_end, (s)))
+#define MSGLIT(s) MSGBUF(s)
+#define MSGCHAR(c) (*msg_end++ = (c))
+#define MSGSEND() (dummy_ret = write(2, msg, msg_end - msg))
 #define HEXCHAR(n) (((n) > 9) ? ('a' + ((n)-10)) : '0' + (n))
 #define DECCHAR(n) ('0' + (n))
 #define MSGADDR(a) MSGCHAR(HEXCHAR((a >> 60) % 16)); \
@@ -377,8 +378,8 @@ static __thread _Bool did_fixup;
 void try_register_fixup(int regnum, mcontext_t *p_mcontext)
 {
 	const char *kindstr;
-	char dummy_char;
-	int dummy_ret;
+	char msg[256], *msg_end = msg;
+	int dummy_ret __attribute__((unused));
 	uintptr_t *p_savedval = 0;
 	
 	#define CASE(frag, FRAG) case DWARF_X86_64_ ##FRAG: \
@@ -404,6 +405,7 @@ void try_register_fixup(int regnum, mcontext_t *p_mcontext)
 		CASE(rip, RIP)
 		default:
 			MSGLIT("register mapping error\n");
+			MSGSEND();
 			return;
 	}
 	#undef CASE
@@ -435,6 +437,7 @@ void try_register_fixup(int regnum, mcontext_t *p_mcontext)
 	MSGLIT("; resuming with 0x");
 	MSGADDR(*p_savedval);
 	MSGLIT("\n");
+	MSGSEND();
 	did_fixup = 1;
 }
 
@@ -517,8 +520,10 @@ static void handle_fault(int signum, siginfo_t *info, void *ucontext_as_void)
 	
 	if (info->si_code == SEGV_ACCERR && (unsigned long) info->si_addr - (unsigned long) __bounds_sp < 4096)
 	{
+		char msg[256], *msg_end = msg;
 		int dummy_ret __attribute__((unused));
 		MSGLIT("*** libcrunch: too deep a recursion: no room left for the bounds of the arguments\n");
+		MSGSEND();
 	}
 	
 	/* If we fixed something up, we can try resuming execution.
@@ -746,7 +751,9 @@ static void report_failure(const void *site,
 	...)
 {
 	va_list ap;
+	const char *symbolic_address = format_symbolic_address(site);
 	va_start(ap, fmt);
+	flockfile(crunch_stream_err);
 	if (last_failed_check.site == site
 			&& last_failed_check.opaque_decider /* deepest_subobject_type */ == found_uniqtype)
 	{
@@ -756,7 +763,7 @@ static void report_failure(const void *site,
 	{
 		report_repeat_failure_summary();
 		debug_printf(0, "Failed check at %p (%s): %s", site,
-			format_symbolic_address(site), check_kind_names[kind]);
+			symbolic_address, check_kind_names[kind]);
 		debug_vprintf_nohdr(0, fmt, ap);
 		debug_printf_bare(0, "\n");
 		last_failed_check.kind = kind;
@@ -764,6 +771,7 @@ static void report_failure(const void *site,
 		// FIXME: the choice of decider depends on the check kind
 		last_failed_check.opaque_decider /* deepest_subobject_type */ = found_uniqtype;
 	}
+	funlockfile(crunch_stream_err);
 	va_end(ap);
 }
 
