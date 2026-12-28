@@ -15,7 +15,7 @@ LIBRUNT_OUT := $(LIBRUNT)/build/opt-$(shell uname -m)
 LIBSYSTRAP_A := $(LIBSYSTRAP)/build/$(shell uname -m)/libsystrap.a
 OBJCOPY ?= objcopy
 
-default: libcrunch_preload.so libcrunch_preload.a libcrunch_stubs.so libcrunch_wrappers.o
+default: libcrunch_preload.so libcrunch_stubs.so libcrunch_wrappers.o
 
 #CFLAGS += -DLIBCRUNCH_WORDSIZE_BOUNDS 
 # -DLIBCRUNCH_NO_SECONDARY_DERIVE_PATH
@@ -109,11 +109,6 @@ libcrunch_preload.so: LDFLAGS += $(foreach s, \
 libcrunch_preload.so libcrunch_stubs.so: LDFLAGS += -Wl,--exclude-libs=dlmalloc.a:libsystrap.a \
  -Bsymbolic # important for _etext in preload hooks
 
-# FIXME: all this guff is because librunt is logically incomplete.
-# Can we package it into some kind of librunt.lds linker script
-# that pulls in the library but also sets up all this other stuff?
-# + see the giant __private_strdup hack in liballocs/src/dummyweaks.c
-
 ## Direct copy paste s/allocs/crunch/g from liballocs/src/Makefile
 RUNT_LDFLAGS := -Wl,--wrap,__runt_files_notify_load \
 -Wl,--wrap,__runt_files_notify_unload \
@@ -156,9 +151,6 @@ libcrunch_preload.so: libcrunch.o cache.o copy.o placement.o $(LIBALLOCS)/lib/li
 	$(CC) $(CFLAGS) -shared -o "$@" $(filter %.o %.lds,$+) $(LDFLAGS) \
 -Wl,--whole-archive $(PRELOAD_WHOLE_ARCHIVES) -Wl,--no-whole-archive \
 $(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A) $(LDLIBS)
-
-libcrunch_preload.a: libcrunch.o cache.o $(LIBALLOCS)/lib/liballocs_preload.a
-	$(AR) r "$@" $+
 
 stubs.o: CFLAGS += -fPIC 
 
