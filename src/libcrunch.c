@@ -23,6 +23,7 @@
 #include <libunwind.h>
 #endif
 #include <errno.h>
+#include <pthread.h>
 #include "relf.h"
 #include "instr.h"
 #include "libcrunch.h"
@@ -219,6 +220,18 @@ unsigned long __libcrunch_ptr_stores;
 static void report_repeat_failure_summary(void);
 static unsigned long repeat_summarisation_count;
 struct addrlist distinct_failure_sites;
+
+struct cancellation { int state, type; };
+static void restore_cancellation(struct cancellation *old)
+{
+	pthread_setcancelstate(old->state, NULL);
+	pthread_setcanceltype(old->type, NULL);
+}
+
+#define HOLD_OFF_CANCELLATION \
+	struct cancellation old_cancellation __attribute__((cleanup(restore_cancellation))); \
+	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old_cancellation.state); \
+	pthread_setcanceltype(PTHREAD_CANCEL_DEFERRED, &old_cancellation.type);
 
 static _Bool is_new_in(struct addrlist *l, const void *addr)
 {
@@ -821,6 +834,7 @@ static _Bool is_char_type(const struct uniqtype *t)
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t)
 {
+	HOLD_OFF_CANCELLATION
 	const void *ptr = (const void *) ptrval;
 	if (!t || t->pos_maxoff == 0 || !is_address(ptr)) return;
 	if (is_char_type(t)) return;
@@ -1156,6 +1170,7 @@ static _Bool try_specialize_memrange_type(
 
 int __is_a_internal(const void *obj, const void *arg)
 {
+	HOLD_OFF_CANCELLATION
 	const struct uniqtype *test_uniqtype = (const struct uniqtype *) arg;
 	profile_cache_miss(obj, arg, __builtin_return_address(0));
 	unsigned containing_instance_offset = 0;
@@ -1274,6 +1289,7 @@ out:
 
 int __like_a_internal(const void *obj, const void *arg)
 {
+	HOLD_OFF_CANCELLATION
 	const struct uniqtype *test_uniqtype = (const struct uniqtype *) arg;
 	
 	CHECK_INIT
@@ -1423,6 +1439,7 @@ static _Bool offset_and_name_match_cb(struct uniqtype *u, struct uniqtype_contai
 
 int __named_a_internal(const void *obj, const void *arg)
 {
+	HOLD_OFF_CANCELLATION
 	const char *test_typestr = (const char *) arg;
 	// FIXME: use our recursive subobject search here? HMM -- semantics are non-obvious.
 	CHECK_INIT
@@ -1475,6 +1492,7 @@ named_a_failed:
 int 
 __check_args_internal(const void *obj, int nargs, ...)
 {
+	HOLD_OFF_CANCELLATION
 	CHECK_INIT
 	DO_QUERY(obj)
 	/* No need for subobject stuff or array-precisifying stuff. */
@@ -1541,6 +1559,7 @@ out:
 
 int __is_a_function_refining_internal(const void *obj, const void *arg)
 {
+	HOLD_OFF_CANCELLATION
 	const struct uniqtype *test_uniqtype = (const struct uniqtype *) arg;
 	
 	CHECK_INIT
@@ -1750,6 +1769,7 @@ static _Bool is_abstract_pointer_type(struct uniqtype *t)
 
 int __loosely_like_a_internal(const void *obj, const void *arg)
 {
+	HOLD_OFF_CANCELLATION
 	struct uniqtype *test_uniqtype = (struct uniqtype *) arg;
 	
 	CHECK_INIT
@@ -2020,6 +2040,7 @@ static _Bool try_specialize_memrange_type(
 
 int __is_a_pointer_of_degree_internal(const void *obj, int d)
 {
+	HOLD_OFF_CANCELLATION
 	CHECK_INIT
 	DO_QUERY(obj)
 	DO_PRECISIFY(alloc_uniqtype, alloc_start, alloc_size_bytes, a)
@@ -2120,6 +2141,7 @@ struct uniqtype *get_or_create_type_of_pointer_to(struct uniqtype *t)
 }
 int __can_hold_pointer_internal(const void *obj, const void *value)
 {
+	HOLD_OFF_CANCELLATION
 	struct allocator *obj_a;
 	const void *obj_alloc_start;
 	size_t obj_alloc_size_bytes;
@@ -3007,6 +3029,7 @@ out_fail:
 void __libcrunch_bounds_error_at(const void *derived, const void *derivedfrom, 
 		__libcrunch_bounds_t bounds, const void *addr)
 {
+	HOLD_OFF_CANCELLATION
 	__libcrunch_check_init();
 	
 	report_failure_if_necessary(addr,
@@ -3030,6 +3053,7 @@ void __libcrunch_bounds_error_at(const void *derived, const void *derivedfrom,
 
 void __libcrunch_soft_deref_error_at(const void *ptr, __libcrunch_bounds_t bounds, const void *addr)
 {
+	HOLD_OFF_CANCELLATION
 	__libcrunch_check_init();
 	
 	report_failure_if_necessary(addr,
@@ -3109,6 +3133,7 @@ __libcrunch_bounds_t
 (__attribute__((pure)) __fetch_bounds_ool)
 (const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
+	HOLD_OFF_CANCELLATION
 	return fetch_bounds(ptr, derived_ptr, t, __builtin_return_address(0));
 }
 
@@ -3190,6 +3215,7 @@ static _Bool runs_to_end_of_block(const struct bounds_query *q, const char *arra
 
 __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const void *array, const void *container, unsigned long size)
 {
+	HOLD_OFF_CANCELLATION
 	__libcrunch_bounds_t declared = __make_bounds((unsigned long) array, (unsigned long) array + size);
 	if (!is_address(container) || size == 0) return declared;
 	++__libcrunch_fetch_bounds_called;
@@ -3206,6 +3232,7 @@ __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const 
 __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const void *ptr, struct uniqtype *t);
 __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const void *ptr, struct uniqtype *t)
 {
+	HOLD_OFF_CANCELLATION
 	if (__libcrunch_is_trap_ptr(ptr)) return fetch_bounds(ptr, ptr, t, __builtin_return_address(0));
 	return fetch_bounds_both_ways(ptr, t, 0, __builtin_return_address(0));
 }
@@ -3213,6 +3240,7 @@ __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const
 __libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t);
 __libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t)
 {
+	HOLD_OFF_CANCELLATION
 	const char *ptr = (const char *) __libcrunch_detrap(*p_ptr);
 	if (t && t->pos_maxoff != 0 && t->pos_maxoff != UNIQTYPE_POS_MAXOFF_UNBOUNDED)
 	{
@@ -3233,6 +3261,7 @@ __libcrunch_bounds_t
 (__attribute__((const)) __fetch_bounds_ool_via_dladdr)
 (const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
+	HOLD_OFF_CANCELLATION
 	if (!ptr) return __make_bounds(0, 1);
 	/* If we have one-past pointers, pretend we're asking for one before.
 	 * FIXME: why not blanket-detrap? why just one-past? */
@@ -3266,6 +3295,7 @@ __libcrunch_bounds_t
 void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const void **dest, const void *srcval, __libcrunch_bounds_t val_bounds, struct uniqtype *static_guessed_srcval_pointee_type);
 void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const void **dest, const void *srcval, __libcrunch_bounds_t val_bounds, struct uniqtype *static_guessed_srcval_pointee_type)
 {
+	HOLD_OFF_CANCELLATION
 #ifdef LIBCRUNCH_KEEP_EXPENSIVE_COUNTS
 	++__libcrunch_ptr_stores;
 #endif
