@@ -511,6 +511,12 @@ static void handle_fault(int signum, siginfo_t *info, void *ucontext_as_void)
 			&ucontext->uc_mcontext);
 	}
 	
+	if (info->si_code == SEGV_ACCERR && (unsigned long) info->si_addr - (unsigned long) __bounds_sp < 4096)
+	{
+		int dummy_ret __attribute__((unused));
+		MSGLIT("*** libcrunch: too deep a recursion: no room left for the bounds of the arguments\n");
+	}
+	
 	/* If we fixed something up, we can try resuming execution.
 	 * Otherwise, the fault isn't ours. */
 	errno = saved_errno;

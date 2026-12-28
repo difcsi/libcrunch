@@ -167,12 +167,16 @@ static void leave_out_of_core_dumps(unsigned long begin, unsigned long end)
 
 static void init_shadow_space(void) // constructor (declared above)
 {
-	#define BOUNDS_STACK_SIZE 65536
-	__bounds_sp = mmap(NULL, BOUNDS_STACK_SIZE, PROT_READ|PROT_WRITE,
-		MAP_ANONYMOUS|MAP_PRIVATE|MAP_GROWSDOWN, -1, 0);
+	#define BOUNDS_STACK_SIZE (1ul<<30)
+	#define BOUNDS_STACK_GUARD_SIZE 4096
+	char *bounds_stack = mmap(NULL, BOUNDS_STACK_SIZE, PROT_READ|PROT_WRITE,
+		MAP_ANONYMOUS|MAP_PRIVATE|MAP_NORESERVE, -1, 0);
+	if (bounds_stack == MAP_FAILED) abort();
+	leave_out_of_core_dumps((unsigned long) bounds_stack, (unsigned long) bounds_stack + BOUNDS_STACK_SIZE);
+	if (0 != mprotect(bounds_stack, BOUNDS_STACK_GUARD_SIZE, PROT_NONE)) abort();
 
 	/* Actually point bounds_sp to the highest address in the mapping. */
-	__bounds_sp = (unsigned long *) ((char*) __bounds_sp + BOUNDS_STACK_SIZE - 
+	__bounds_sp = (unsigned long *) (bounds_stack + BOUNDS_STACK_SIZE - 
 		sizeof (unsigned long));
 
 	struct maps_entry entry;
