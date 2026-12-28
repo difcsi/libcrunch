@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [ master, 'review-base/**' ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, libcrunch]
+    container: localhost:5000/liballocs-ci:1
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          clean: false
+          persist-credentials: false
+
+      - name: Build contrib
+        run: |
+          { git rev-parse HEAD:contrib/liballocs HEAD:contrib/Makefile
+            gcc --version; ocamlfind ocamlopt -version; echo "$CI_IMAGE_BUILT"; } > "$RUNNER_TEMP/built-key"
+          if cmp "$RUNNER_TEMP/built-key" contrib/.built-key; then echo "keeping the last build"; exit; fi
+          rm -f contrib/.built-key
+          git clean -ffdxq
+          git submodule foreach --recursive -q 'git clean -ffdxq && git reset -q --hard'
+          make -C contrib -j$(nproc)
+
+      - name: Build libcrunch
+        run: |
+          git clean -ffdxq -e contrib
+          . contrib/env.sh
+          autoreconf -fi
+          ./configure
+          make -j$(nproc)
+
+      - name: Run tests
+        run: |
+          . contrib/env.sh
+          export META_BASE=$RUNNER_TEMP/meta
+          CASES="default=28 b=28 x=29 tb=29 Sb=28"
+          KNOWN_FAILING=(
+            default/lazy-typing default/specialize-types # liballocs bug
+            b/bounds-arrarr x/bounds-arrarr tb/bounds-arrarr Sb/bounds-arrarr # overflows its own array
+            b/noquery-bounds-viacache # switched off in test/Makefile
+          )
+          results=() ran=() status=0
+          error() { results+=("::error::$*"); status=1; }
+          for e in $CASES; do
+            c=${e%=*}
+            echo "::group::$c"
+            make -C test -k -j8 FRONTEND=c CONFIG=$c checkalltests </dev/null 2>&1 | tee "$RUNNER_TEMP/$c.log" || true
+            echo "::endgroup::"
+            cases=($(sed -n "s/^frontend c, config $c, cases: *//p" "$RUNNER_TEMP/$c.log" | tr ' ' '\n' | sort -u))
+            [ ${#cases[@]} -eq ${e#*=} ] || error "$c: ${#cases[@]} cases were run, not ${e#*=} (CASES)"
+            for t in "${cases[@]}"; do
+              ran+=($c/$t)
+              known=; case " ${KNOWN_FAILING[*]} " in *" $c/$t "*) known=1;; esac
+              if [ -e test/$t/c+$c/check-stamp ]; then
+                [ -z "$known" ] || results+=("::notice::$c/$t passes, but is in KNOWN_FAILING")
+              elif [ -n "$known" ]; then results+=("$c/$t failed, as known")
+              else error "$c/$t failed"
+              fi
+            done
+          done
+          for k in "${KNOWN_FAILING[@]}"; do
+            case " ${ran[*]} " in *" $k "*) ;; *) error "$k is in KNOWN_FAILING, but wasn't run";; esac
+          done
+          printf '%s\n' "${results[@]}"
+          exit $status
+
+      - name: Keep contrib's build
+        run: cp "$RUNNER_TEMP/built-key" contrib/.built-key
