@@ -965,6 +965,7 @@ extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool)(const voi
 extern __libcrunch_bounds_t (__attribute__((const)) __fetch_bounds_ool_via_dladdr)(const void *ptr, const void *derived_ptr, struct uniqtype *t);
 extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const void *ptr, struct uniqtype *t);
 extern __libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t);
+extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const void *array, const void *container, unsigned long size, struct uniqtype *t);
 #ifdef LIBCRUNCH_NO_POINTER_TYPE_INFO
 #define __fetch_bounds_ool_to_use __fetch_bounds_ool_via_dladdr
 #else
@@ -1583,6 +1584,20 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 		if (__libcrunch_bounds_invalid(bounds, ptr)) __builtin_unreachable();
 	}
 	return bounds;
+}
+
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __bounds_of_last_array)(const void *array, const void *container, unsigned long size, unsigned long element_size, __libcrunch_bounds_t container_bounds);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __bounds_of_last_array)(const void *array, const void *container, unsigned long size, unsigned long element_size, __libcrunch_bounds_t container_bounds)
+{
+	unsigned long offset = (const char*) array - (const char*) container;
+	unsigned long container_size = __libcrunch_get_size(container_bounds, container);
+	if (!__libcrunch_bounds_invalid(container_bounds, container)
+		&& __libcrunch_get_base(container_bounds, container) == container
+		&& container_size >= offset + size + element_size)
+	{
+		size = (container_size - offset) / element_size * element_size;
+	}
+	return __make_bounds((unsigned long) array, (unsigned long) array + size);
 }
 
 extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __fetch_bounds_after_cast)(const void **p_ptr, _Bool fetch_now, struct uniqtype *t);

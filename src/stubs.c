@@ -140,6 +140,11 @@ __libcrunch_bounds_t __fetch_bounds_ool(const void *ptr, const void *derived_ptr
 	return __libcrunch_max_bounds(ptr);
 }
 
+__libcrunch_bounds_t __fetch_bounds_of_last_array(const void *array, const void *container, unsigned long size, struct uniqtype *t)
+{
+	return __libcrunch_max_bounds(array);
+}
+
 __libcrunch_bounds_t __fetch_bounds_ool_after_cast(const void *ptr, struct uniqtype *t)
 {
 	return __libcrunch_max_bounds(ptr);

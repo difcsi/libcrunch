@@ -91,7 +91,8 @@ type helperFunctionsRecord = {
  mutable checkDerivePtrToContainer : fundec;
  mutable fetchBoundsAfterCast : fundec;
  mutable fetchBoundsOolAfterCast : fundec;
- mutable fetchBoundsAfterArithmetic : fundec
+ mutable fetchBoundsAfterArithmetic : fundec;
+ mutable boundsOfLastArray : fundec
 }
 
 let stringStartsWith s pref = 
@@ -219,6 +220,22 @@ let rec simplifyPtrExprs someE =
 let fieldsWithoutFlexibleArray ci = List.filter (fun fi -> match Cil.unrollType fi.ftype with
     TArray(_, None, _) -> false
   | _ -> true) ci.cfields
+
+let isLastField fi = not fi.fcomp.cstruct || match List.rev fi.fcomp.cfields with
+    last :: _ -> last.fname = fi.fname
+  | [] -> false
+
+let rec isFlexibleOnHeap t offlist = match offlist with
+    [] -> (match Cil.unrollType t with
+        TArray(_, Some(boundExpr), _) -> (match constInt64ValueOfExpr boundExpr with
+            Some(1L) -> true
+          | Some(0L) -> !noObjectTypeInfo
+          | _ -> false)
+      | TComp(ci, _) when !noObjectTypeInfo ->
+            List.exists (fun fi -> isLastField fi && isFlexibleOnHeap fi.ftype []) ci.cfields
+      | _ -> false)
+  | Field(fi, _) :: rest -> isLastField fi && isFlexibleOnHeap fi.ftype rest
+  | _ -> false
 
 let varinfoIsLocal vi currentFuncAddressTakenLocalNames = not vi.vglob && 
     ( let isAT = (List.mem vi.vname currentFuncAddressTakenLocalNames)
@@ -723,11 +740,19 @@ type bounds_fetch_origin =
                                  * we're getting, *or* of another pointer which necessarily
                                  * has the same bounds (i.e. in the same object). *)
   | ExternArray of Cil.varinfo (* the varinfo for an extern array *)
+  | LastArray of last_array
 
-type bounds_expr = 
+and bounds_expr = 
     BoundsLval of lval
   | BoundsBaseLimitRvals of (Cil.exp * Cil.exp)
   | MustFetch of bounds_fetch_origin
+
+and last_array = {
+    container : Cil.exp;
+    containerBounds : bounds_expr;
+    sizeExpr : Cil.exp;
+    elementSizeExpr : Cil.exp
+}
 
 (* Tell whether a pointer expression has a stored pointer behind it, i.e. does a "pointer load".
  * It's the caller's job to handle local versus non-local lvalues specially. *)
@@ -857,7 +882,15 @@ let rec boundsDescrForExpr e currentFuncAddressTakenLocalNames localLvalToBounds
         in
         let limitExpr = BinOp(PlusA, baseExpr, sizeExpr, ulongType)
         in
-        BoundsBaseLimitRvals(baseExpr, limitExpr)
+        match someHost with
+            Mem(memExp) when isFlexibleOnHeap (Cil.typeOf (Lval(someHost, NoOffset))) leadingOthers
+              && (match uncastExpr memExp with AddrOf(Var(_), _) | StartOf(Var(_), _) -> false | _ -> true) ->
+                MustFetch(LastArray({ container = memExp;
+                    containerBounds = if not !noObjectTypeInfo then MustFetch(UnknownOrigin)
+                        else boundsDescrForExpr memExp currentFuncAddressTakenLocalNames localLvalToBoundsFun tempLoadExprs wholeFile;
+                    sizeExpr = sizeExpr;
+                    elementSizeExpr = match Cil.unrollType indexedType with TArray(elementT, _, _) -> SizeOf(elementT) | _ -> one }))
+          | _ -> BoundsBaseLimitRvals(baseExpr, limitExpr)
     in
     let boundsOfFlexibleArray memExp =
         if !noObjectTypeInfo then boundsDescrForExpr memExp currentFuncAddressTakenLocalNames localLvalToBoundsFun tempLoadExprs wholeFile
@@ -1168,7 +1201,7 @@ let ensureBoundsLocalLval ptrExpr boundsDescrForPtrExpr enclosingFunction bounds
             in
             (Var(bTemp), NoOffset)
 
-let localBoundsUpdateInstrs ?doFetchOol:(doFetchOol=true) blv ptrE boundsDescr helperFunctions loc enclosingFile pointeeUniqtypeExpr = 
+let rec localBoundsUpdateInstrs ?doFetchOol:(doFetchOol=true) blv ptrE boundsDescr helperFunctions loc enclosingFile pointeeUniqtypeExpr = 
     match boundsDescr with
         BoundsBaseLimitRvals(baseExpr, limitExpr) ->
             [makeCallToMakeBounds (Some(blv))
@@ -1196,6 +1229,15 @@ let localBoundsUpdateInstrs ?doFetchOol:(doFetchOol=true) blv ptrE boundsDescr h
                    ],
                    loc, loc
             )]
+      | MustFetch(LastArray({ container; containerBounds; sizeExpr; elementSizeExpr })) ->
+            (if not !noObjectTypeInfo then [] else
+                localBoundsUpdateInstrs ~doFetchOol:false blv container containerBounds helperFunctions loc enclosingFile pointeeUniqtypeExpr)
+            @ [Call( Some(blv),
+                   (Lval(Var(helperFunctions.boundsOfLastArray.svar),NoOffset)),
+                   [ ptrE; container; sizeExpr ] @
+                       (if not !noObjectTypeInfo then [ pointeeUniqtypeExpr ] else [ elementSizeExpr; Lval(blv) ]),
+                   loc, loc
+            )]
       | MustFetch(_) -> 
             if doFetchOol && not (pointeeIsIncomplete ptrE enclosingFile) then
             [Call( Some(blv),
@@ -1219,6 +1261,16 @@ let localBoundsUpdateInstrs ?doFetchOol:(doFetchOol=true) blv ptrE boundsDescr h
                     ],
                    loc, loc
             )]
+
+let boundsOfLastArrayInLocal ptrE be enclosingFunction helperFunctions loc enclosingFile uniqtypeGlobals = match be with
+    MustFetch(LastArray(_)) ->
+        let (boundsType, _, _, _) = findBoundsType enclosingFile.globals
+        in
+        let blv = ensureBoundsLocalLval ptrE be enclosingFunction boundsType
+        in
+        (localBoundsUpdateInstrs blv ptrE be helperFunctions loc enclosingFile (pointeeUniqtypeGlobalPtr ptrE enclosingFile uniqtypeGlobals),
+            BoundsLval(blv))
+  | _ -> ([], be)
 
 let maybeGetNoinlinePureHelper fvi enclosingFile =
     let name = "__crunchbound_pure_helper_" ^ fvi.vname in
@@ -1751,6 +1803,7 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
      fetchBoundsAfterCast = emptyFunction "__fetch_bounds_after_cast";
      fetchBoundsOolAfterCast = emptyFunction "__fetch_bounds_ool_after_cast";
      fetchBoundsAfterArithmetic = emptyFunction "__fetch_bounds_after_arithmetic";
+     boundsOfLastArray = emptyFunction (if !noObjectTypeInfo then "__bounds_of_last_array" else "__fetch_bounds_of_last_array");
   }
   
   initializer
@@ -2046,6 +2099,18 @@ class crunchBoundBasicVisitor = fun enclosingFile ->
                                    ("root_bounds", boundsType, []);
                                    ("t", uniqtypePtrType, [])
                                  ], 
+                            false, []))
+    ;
+    helperFunctions.boundsOfLastArray <- findOrCreateExternalFunctionInFile
+                            enclosingFile (if !noObjectTypeInfo then "__bounds_of_last_array"
+                                else "__fetch_bounds_of_last_array") (TFun(boundsType, 
+                            Some ([ ("array", voidConstPtrType, []);
+                                    ("container", voidConstPtrType, []);
+                                    ("size", ulongType, [])
+                                  ] @ (if !noObjectTypeInfo then
+                                  [ ("element_size", ulongType, []);
+                                    ("container_bounds", boundsType, [])
+                                  ] else [ ("t", uniqtypePtrType, []) ])), 
                             false, []))
 
 
@@ -2510,7 +2575,9 @@ class crunchBoundVisitor = fun enclosingFile ->
                 mapForAllPointerBoundsInExpr (fun containedPtrExp -> fun boundExp -> fun arrayIndexExp ->
                     debug_print 1 ("At result-push time, expr " ^ (expToString containedPtrExp)
                        ^ " is paired with " ^ (expToString arrayIndexExp) ^ "\n"); flush stderr;
-                    match boundExp with
+                    let (fetchInstrs, boundExp) = boundsOfLastArrayInLocal containedPtrExp boundExp f helperFunctions loc enclosingFile uniqtypeGlobals
+                    in
+                    fetchInstrs @ [match boundExp with
                         BoundsLval(blv) -> 
                             Call( None,
                             (Lval(Var(helperFunctions.pushLocalResultBounds.svar),NoOffset)),
@@ -2563,11 +2630,11 @@ class crunchBoundVisitor = fun enclosingFile ->
                                 pointeeUniqtypeGlobalPtr containedPtrExp enclosingFile uniqtypeGlobals
                             ],
                             loc, loc
-                            )
+                            )]
                     ) returnExp !currentFuncAddressTakenLocalNames localLvalToBoundsFun !tempLoadExprs enclosingFile
                     in
                     (* push in reverse order, so that offsets go up on the stack. *)
-                    List.rev inOrderPushes
+                    List.flatten (List.rev inOrderPushes)
                 )
                 in
                 (* PROBLEM. Goto and Switch make use of 'ref statements'. 
@@ -3202,7 +3269,10 @@ class crunchBoundVisitor = fun enclosingFile ->
                                 debug_print 1 ("At argument-push time, expr " ^ (expToString containedPtrExp)
                                    ^ " is paired with " ^ (expToString arrayIndexExp) ^ "\n"); flush stderr;
                                 debug_print 1 ("Pushing bounds for pointer-contained-in-argument expr " ^ (expToString containedPtrExp) ^ "\n");
-                                match boundsExp with
+                                let (fetchInstrs, boundsExp) = boundsOfLastArrayInLocal containedPtrExp boundsExp f helperFunctions
+                                    (instrLoc !currentInst) enclosingFile uniqtypeGlobals
+                                in
+                                fetchInstrs @ [match boundsExp with
                                     BoundsLval(blv) -> 
                                         Call( None,
                                         (Lval(Var(helperFunctions.pushLocalArgumentBounds.svar),NoOffset)),
@@ -3250,10 +3320,10 @@ class crunchBoundVisitor = fun enclosingFile ->
                                             pointeeUniqtypeGlobalPtr containedPtrExp enclosingFile uniqtypeGlobals
                                         ],
                                         instrLoc !currentInst, instrLoc !currentInst
-                                        )
+                                        )]
                             in
                             List.flatten (List.map
-                                (fun e -> List.rev (* push from high to low stack offsets *)
+                                (fun e -> List.flatten @@ List.rev (* push from high to low stack offsets *)
                                     (mapForAllPointerBoundsInExpr
                                     callForOneOffset e !currentFuncAddressTakenLocalNames
                                     localLvalToBoundsFun tempLoadExprs enclosingFile)
@@ -3524,6 +3594,12 @@ class crunchBoundVisitor = fun enclosingFile ->
                                           | _ -> failwith ("indexing non-array-typed lvalue: " ^
                                             (lvalToString prefixLval) ^ 
                                             ", type " ^ (typToString (Cil.typeOf (Lval(prefixLval)))))
+                                        end
+                                   | (Mem(_), _) when isStaticallyZero intExp
+                                        && isFlexibleOnHeap (Cil.typeOf (Lval(lhost, NoOffset))) offsetsOkayWithoutCheck ->
+                                        begin match Cil.typeSig (Cil.typeOf (Lval(lhost, offsetFromList offsetsOkayWithoutCheck))) with
+                                            TSArray(_, Some(bound), _) when int64_of_cilint bound > 0L -> Some(bound)
+                                          | _ -> None
                                         end
                                    | _ -> None
                               in
@@ -4057,7 +4133,7 @@ class castPointerArgumentsVisitor = fun enclosingFile -> object(self)
           h.fetchBoundsInl; h.fetchBoundsOol; h.fetchBoundsFull; h.pushArgumentBoundsBaseLimit;
           h.fetchAndPushArgumentBounds; h.peekArgumentBounds; h.peekAndShadowStoreArgumentBounds;
           h.pushResultBoundsBaseLimit; h.fetchAndPushResultBounds; h.peekResultBounds; h.makeInvalidBounds;
-          h.fullCheckDerivePtr; h.checkDerivePtrToContainer; h.fetchBoundsAfterArithmetic; h.detrap; h.storePointerNonLocal; h.storePointerNonLocalViaVoidptrptr; h.checkDeref ]
+          h.fullCheckDerivePtr; h.checkDerivePtrToContainer; h.fetchBoundsAfterArithmetic; h.boundsOfLastArray; h.detrap; h.storePointerNonLocal; h.storePointerNonLocalViaVoidptrptr; h.checkDeref ]
       in
       let pointsToVolatile e = match Cil.unrollType (typeOfPtrExp e) with
           TPtr(pt, _) -> isVolatileOrArrayOfVolatile pt

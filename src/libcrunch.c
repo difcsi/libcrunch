@@ -2527,7 +2527,7 @@ static _Bool bounds_cb(struct uniqtype *u, struct uniqtype_containment_ctxt *ucc
  * when considered in strides of t->pos_maxoff. It doesn't matter what t is.
  * So descend until we find something of the same size, and use the bounds of
  * the outermost array of such things, if there is one. */
-static _Bool find_type(const struct bounds_query *q, const char *obj, const struct uniqtype *t, struct range *out, _Bool *out_is_whole)
+static _Bool find_type_as_declared(const struct bounds_query *q, const char *obj, const struct uniqtype *t, struct range *out, _Bool *out_is_whole)
 {
 	unsigned t_sz = t->pos_maxoff > 0 ? t->pos_maxoff : 1;
 	if ((unsigned long) (obj - q->alloc_start) >= q->alloc_uniqtype->pos_maxoff) return 0;
@@ -2622,6 +2622,115 @@ static void add_larger_objects_at(const char *obj, unsigned long t_sz, struct un
 	}
 }
 
+static _Bool is_heap_block(const struct bounds_query *q)
+{
+	return !is_stack_allocator(q->a) && !is_static_allocator(q->a) && q->a != &__alloca_allocator;
+}
+
+static unsigned long offset_of_last_member(struct uniqtype *u)
+{
+	unsigned long offset = 0;
+	for (unsigned i = 0; i < UNIQTYPE_COMPOSITE_MEMBER_COUNT(u); ++i)
+	{
+		if (u->related[i].un.memb.ptr && u->related[i].un.memb.off > offset) offset = u->related[i].un.memb.off;
+	}
+	return offset;
+}
+
+static _Bool is_array_of_one(struct uniqtype *u)
+{
+	return UNIQTYPE_IS_ARRAY_TYPE(u) && UNIQTYPE_ARRAY_LENGTH(u) == 1
+		&& u->pos_maxoff != 0 && UNIQTYPE_HAS_KNOWN_LENGTH(u);
+}
+
+static _Bool ends_in_array_of_one(struct uniqtype *u)
+{
+	if (!UNIQTYPE_IS_COMPOSITE_TYPE(u)) return is_array_of_one(u);
+	unsigned long last = offset_of_last_member(u);
+	for (unsigned i = 0; i < UNIQTYPE_COMPOSITE_MEMBER_COUNT(u); ++i)
+	{
+		struct uniqtype_rel_info *m = &u->related[i];
+		if (m->un.memb.ptr && m->un.memb.off == last && ends_in_array_of_one(m->un.memb.ptr)) return 1;
+	}
+	return 0;
+}
+
+static _Bool is_sum_of_sizes(struct uniqtype *u)
+{
+	static const char prefix[] = "dumpallocs_synthetic_";
+	return 0 == strncmp(UNIQTYPE_NAME(u), prefix, sizeof prefix - 1);
+}
+
+static struct uniqtype *type_at_start(const struct bounds_query *q)
+{
+	struct uniqtype *u = q->alloc_uniqtype;
+	if (UNIQTYPE_IS_ARRAY_TYPE(u)) u = UNIQTYPE_ARRAY_ELEMENT_TYPE(u);
+	struct uniqtype *first_t = u && UNIQTYPE_COMPOSITE_MEMBER_COUNT(u) > 1 ? u->related[0].un.memb.ptr : NULL;
+	return first_t && UNIQTYPE_IS_COMPOSITE_TYPE(first_t) && ends_in_array_of_one(first_t) && is_sum_of_sizes(u) ? first_t : u;
+}
+
+typedef void last_array_fn(const struct bounds_query *q, struct range array, struct uniqtype *element_t,
+	const char *obj, const struct uniqtype *t, struct range *out);
+static void for_each_last_array(const struct bounds_query *q, struct uniqtype *u, const char *start,
+	const char *obj, const struct uniqtype *t, last_array_fn *fn, struct range *out)
+{
+	if (!u) return;
+	unsigned long last = offset_of_last_member(u);
+	if (obj < start + last) return;
+	for (unsigned i = 0; i < UNIQTYPE_COMPOSITE_MEMBER_COUNT(u); ++i)
+	{
+		struct uniqtype_rel_info *m = &u->related[i];
+		if (!m->un.memb.ptr || m->un.memb.off != last) continue;
+		struct range r = { start + last, q->alloc_limit };
+		if (!is_array_of_one(m->un.memb.ptr))
+		{
+			for_each_last_array(q, m->un.memb.ptr, r.base, obj, t, fn, out);
+			continue;
+		}
+		r.limit -= (r.limit - r.base) % m->un.memb.ptr->pos_maxoff;
+		if (obj < r.limit) fn(q, r, UNIQTYPE_ARRAY_ELEMENT_TYPE(m->un.memb.ptr), obj, t, out);
+	}
+}
+
+static struct range element_at(struct range array, struct uniqtype *element_t, const char *obj)
+{
+	const char *base = obj - (obj - array.base) % element_t->pos_maxoff;
+	return (struct range) { base, base + element_t->pos_maxoff };
+}
+
+static void find_type_in_last_array(const struct bounds_query *q, struct range array, struct uniqtype *element_t,
+	const char *obj, const struct uniqtype *t, struct range *out)
+{
+	struct range found, element = element_at(array, element_t, obj);
+	struct uniqtype *innermost_t = element_t;
+	while (UNIQTYPE_IS_ARRAY_TYPE(innermost_t)) innermost_t = UNIQTYPE_ARRAY_ELEMENT_TYPE(innermost_t);
+	if (innermost_t->pos_maxoff == t->pos_maxoff && (obj - element.base) % t->pos_maxoff == 0) include_range(out, array);
+	else
+	{
+		struct bounds_query in_element = { q->a, element.base, element.limit, element_t, 0 };
+		if (find_type_as_declared(&in_element, obj, t, &found, NULL)) include_range(out, found);
+	}
+}
+
+static _Bool find_type(const struct bounds_query *q, const char *obj, const struct uniqtype *t, struct range *out, _Bool *out_is_whole)
+{
+	struct range in_last = { NULL, NULL };
+	_Bool is_found = find_type_as_declared(q, obj, t, out, out_is_whole);
+	if (is_heap_block(q)) for_each_last_array(q, type_at_start(q), q->alloc_start, obj, t, find_type_in_last_array, &in_last);
+	if (!in_last.base) return is_found;
+	if (is_found) include_range(&in_last, *out);
+	*out = in_last;
+	if (out_is_whole && !is_found) *out_is_whole = 0;
+	return 1;
+}
+
+static void add_larger_objects_in_last_array(const struct bounds_query *q, struct range array, struct uniqtype *element_t,
+	const char *obj, const struct uniqtype *t, struct range *out)
+{
+	struct range element = element_at(array, element_t, obj);
+	add_larger_objects_at(obj, t->pos_maxoff, element_t, element, array.base == obj ? array : element, 0, out);
+}
+
 static _Bool find_larger_objects_at(const struct bounds_query *q, const char *obj, const struct uniqtype *t, struct range *out)
 {
 	struct range whole = { q->alloc_start, q->alloc_limit };
@@ -2630,6 +2739,7 @@ static _Bool find_larger_objects_at(const struct bounds_query *q, const char *ob
 	*out = (struct range) { NULL, NULL };
 	if (q->is_array && u && u->pos_maxoff == t->pos_maxoff) return 0;
 	add_larger_objects_at(obj, t->pos_maxoff, q->alloc_uniqtype, whole, whole, is_stack_allocator(q->a), out);
+	if (is_heap_block(q)) for_each_last_array(q, type_at_start(q), q->alloc_start, obj, t, add_larger_objects_in_last_array, out);
 	return out->base != NULL;
 }
 
@@ -3006,6 +3116,63 @@ static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqt
 	}
 	if (before.limit != ptr) return after;
 	return __make_bounds((unsigned long) before.base, (unsigned long) __libcrunch_get_limit(after, ptr));
+}
+
+static _Bool find_array_of_one(struct uniqtype *u, unsigned long offset, unsigned long size, _Bool is_last, _Bool *out_is_last)
+{
+	_Bool is_found = 0;
+	if (!u || offset >= u->pos_maxoff) return 0;
+	if (UNIQTYPE_IS_ARRAY_TYPE(u))
+	{
+		struct uniqtype *element_t = UNIQTYPE_ARRAY_ELEMENT_TYPE(u);
+		if (offset == 0 && is_array_of_one(u) && u->pos_maxoff == size)
+		{
+			*out_is_last |= is_last;
+			return 1;
+		}
+		return element_t && element_t->pos_maxoff
+			&& find_array_of_one(element_t, offset % element_t->pos_maxoff, size, 0, out_is_last);
+	}
+	unsigned long last = offset_of_last_member(u);
+	for (unsigned i = 0; i < UNIQTYPE_COMPOSITE_MEMBER_COUNT(u); ++i)
+	{
+		struct uniqtype_rel_info *m = &u->related[i];
+		if (!m->un.memb.ptr || m->un.memb.off > offset) continue;
+		is_found |= find_array_of_one(m->un.memb.ptr, offset - m->un.memb.off, size,
+			is_last && m->un.memb.off == last, out_is_last);
+	}
+	return is_found;
+}
+
+static _Bool runs_to_end_of_block(const struct bounds_query *q, const char *array, const char *container, unsigned long size)
+{
+	_Bool is_last = 0;
+	if (!is_heap_block(q)) return 0;
+	return find_array_of_one(type_at_start(q), array - q->alloc_start, size, 1, &is_last) ? is_last : container == q->alloc_start;
+}
+
+__libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const void *array, const void *container, unsigned long size, struct uniqtype *t)
+{
+	__libcrunch_bounds_t declared = __make_bounds((unsigned long) array, (unsigned long) array + size);
+	if (!is_address(container)) return declared;
+	++__libcrunch_fetch_bounds_called;
+	_Bool can_cache = t && !is_char_type(t) && t->pos_maxoff != 0 && size % t->pos_maxoff == 0;
+	if (can_cache)
+	{
+		struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_type(
+			&__libcrunch_ool_cache, array, t);
+		if (hit && hit->range_base == array && hit->period == t->pos_maxoff) return __make_bounds(
+			(unsigned long) hit->range_base, (unsigned long) hit->range_limit);
+	}
+	++__libcrunch_fetch_bounds_missed_cache;
+	struct bounds_query q;
+	struct liballocs_err *err = query_for_bounds(container, &q);
+	if (is_unknown(&q, err, container) || !runs_to_end_of_block(&q, array, container, size)) return declared;
+	struct range r = { array, q.alloc_limit };
+	if (r.limit < r.base + size) return declared;
+	r.limit -= (r.limit - r.base) % size;
+	if (can_cache && q.a && q.a->is_cacheable) cache_bounds(r.base, r.limit, t->pos_maxoff, 0, t, 1);
+	return __make_bounds((unsigned long) r.base, (unsigned long) r.limit);
 }
 
 __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const void *ptr, struct uniqtype *t);
