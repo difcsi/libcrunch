@@ -107,6 +107,8 @@ let varIsOurs vi = stringStartsWith vi.vname "__liballocs_"
 
 let isBuiltin vi = Hashtbl.mem Cil.builtinFunctions vi.vname || stringStartsWith vi.vname "__builtin_"
 
+let isDeprecated vi = hasAttribute "deprecated" vi.vattr || hasAttribute "deprecated" (typeAttrs vi.vtype)
+
 let isMemcpy vi = List.mem vi.vname ["memcpy"; "__builtin_memcpy"; "__builtin___memcpy_chk"]
 
 let instrLoc (maybeInst : Cil.instr option) =
@@ -595,7 +597,9 @@ let rec boundsIndexExprForOffset (startIndexExpr: Cil.exp) (offs : Cil.offset) (
     indexExpr
 
 let makeBoundsLocal vi bt enclosingFunction enclosingFile = 
-    Cil.makeTempVar enclosingFunction ~name:("__cil_localbound_" ^ vi.vname ^ "_") bt
+    let boundsVi = Cil.makeTempVar enclosingFunction ~name:("__cil_localbound_" ^ vi.vname ^ "_") bt in
+    boundsVi.vattr <- [Attr("unused", [])];
+    boundsVi
 
 let makeSizeOfPointeeType ptrExp = 
     let pointeeT = Cil.typeOf (Lval(Mem(ptrExp), NoOffset))
@@ -1230,7 +1234,7 @@ let createNoinlinePureHelper helpedFunction enclosingFile createdHelpers calling
          = findFatPtrTypes enclosingFile.globals
         in 
         let (origRetT, origArgsT, origIsVa, origTattrs) = match helpedFunction.vtype with
-            TFun(retT, argsT, isVa, tAttrs) -> (retT, argsT, isVa, tAttrs)
+            TFun(retT, argsT, isVa, tAttrs) -> (retT, argsT, isVa, dropAttribute "leaf" tAttrs)
           | _ -> failwith "creating helper for something not of function type"
         in
         let f = findOrCreateNewFunctionInFile 
@@ -1257,7 +1261,7 @@ let createNoinlinePureHelper helpedFunction enclosingFile createdHelpers calling
                     List.mapi (fun idx -> fun (_, t, _) -> makeFormalVar f ("arg" ^ (string_of_int idx)) t) argTriples
                 );
                 (* We keep the "pure" attribute, but make us noinline. FIXME: why? It just feels right. *)
-                f.svar.vattr <- addAttribute (Attr("noinline", [])) helpedFunction.vattr;
+                f.svar.vattr <- addAttribute (Attr("noinline", [])) (dropAttribute "leaf" helpedFunction.vattr);
                 let _ = debug_print 1 ("pure callee has attributes " ^ (attrsToString helpedFunction.vattr) ^ "\n") in
                 let _ = debug_print 1 ("wrapper now has attributes " ^ (attrsToString f.svar.vattr) ^ "\n") in
                 (* We create a simple wrapper body
@@ -1292,6 +1296,12 @@ let createNoinlinePureHelper helpedFunction enclosingFile createdHelpers calling
                     ^ "]\n");
                 f
 
+let letInlineFunctionUseHelper helper callingFunction =
+    if callingFunction.svar.vinline && callingFunction.svar.vstorage <> Static && helper.svar.vstorage = Static then (
+        helper.svar.vstorage <- NoStorage;
+        helper.svar.vglob <- true;
+        helper.svar.vattr <- addAttributes [Attr("weak", []); Attr("visibility", [AStr("hidden")])] helper.svar.vattr
+    )
 
 let rec isSubtraction intExp = match constInt64ValueOfExpr intExp with
     Some(n) -> n <= Int64.zero
@@ -2648,6 +2658,7 @@ class crunchBoundVisitor = fun enclosingFile ->
       else
           let currentFuncCallerIsInstFlagVar = Cil.makeTempVar f ~name:"__caller_is_inst_" boolType
           in 
+          currentFuncCallerIsInstFlagVar.vattr <- [Attr("unused", [])];
           currentFuncCallerIsInstFlag := Some(currentFuncCallerIsInstFlagVar);
       (* Handle (static) variables that have global initializers.
        * GAH. This is hard because static variables are local.
@@ -2855,7 +2866,9 @@ class crunchBoundVisitor = fun enclosingFile ->
             ) (0, []) formalsNeedingBounds (* our args were pushed right-to-left, so our formals go l to r *)
             in
             let writeCallerInstFlag
-             = [Call(Some(Var(currentFuncCallerIsInstFlagVar), NoOffset), 
+             = if isDeprecated f.svar
+               then [Set((Var(currentFuncCallerIsInstFlagVar), NoOffset), zero, instrLoc !currentInst, instrLoc !currentInst)]
+               else [Call(Some(Var(currentFuncCallerIsInstFlagVar), NoOffset), 
                 Lval(Var(helperFunctions.tweakArgumentBoundsCookie.svar), NoOffset), 
                 [CastE(Explicit, voidConstPtrType, mkAddrOf (Var(f.svar), NoOffset))], instrLoc !currentInst, instrLoc !currentInst)]
             in
@@ -3066,7 +3079,7 @@ class crunchBoundVisitor = fun enclosingFile ->
                       | _ -> [])
                   else
                     let calleeIsBuiltin = match calledE with
-                        Lval(Var(fvi), NoOffset) -> isBuiltin fvi
+                        Lval(Var(fvi), NoOffset) -> isBuiltin fvi || isDeprecated fvi
                       | _ -> false
                     in
                     let passesBounds = not calleeIsBuiltin && List.fold_left (fun acc -> fun argExpr -> 
@@ -4454,6 +4467,7 @@ class helperizePureCalleesVisitor = fun enclosingFile ->
                                  *)
                                 let tmpRet = Cil.makeTempVar f ~name:"__fatptr_ret" int128Type in
                                 let noinlineHelper = createNoinlinePureHelper fvi enclosingFile createdHelpers f in
+                                letInlineFunctionUseHelper noinlineHelper f;
                                 (* Now we've created the helper, it will get instrumented by crunchbound.
                                  * What to do about our call? Nothing, for now; that's the main
                                  * crunchbound pass's job. *)
@@ -4466,6 +4480,7 @@ class helperizePureCalleesVisitor = fun enclosingFile ->
                         else (
                             debug_print 1 ("helperizePureCallees thinks we've already got this one (total: "
                                 ^ (string_of_int (List.length !createdHelpers)) ^ ")\n");
+                            letInlineFunctionUseHelper (getNoinlinePureHelper fvi enclosingFile) f;
                             DoChildren
                         )
                        )

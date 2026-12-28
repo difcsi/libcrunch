@@ -1005,7 +1005,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __primary_ch
 #else
 	/* Here 'base' is never trapped. */
 	unsigned long base = (unsigned long) __libcrunch_get_base(derivedfrom_bounds, derivedfrom);
-	unsigned long like_trapped_base = (unsigned long) __libcrunch_like_trapped(derivedfrom, (void*) base);
+	unsigned long like_trapped_base __attribute__((unused)) = (unsigned long) __libcrunch_like_trapped(derivedfrom, (void*) base);
 #endif
 	unsigned long size = __libcrunch_get_size(derivedfrom_bounds, derivedfrom);
 	_Bool success;
@@ -1097,7 +1097,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __primary_ch
 }
 
 extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __check_deref)(const void *ptr, __libcrunch_bounds_t ptr_bounds);
-extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __check_deref)(const void *ptr, __libcrunch_bounds_t ptr_bounds)
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __check_deref)(const void *ptr __attribute__((unused)), __libcrunch_bounds_t ptr_bounds __attribute__((unused)))
 {
 #ifdef LIBCRUNCH_KEEP_EXPENSIVE_COUNTS
 	++__libcrunch_ptr_derefs;
@@ -1492,8 +1492,8 @@ extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __
 /* This is now and out-of-line path. */
 extern void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const void **dest, const void *srcval, __libcrunch_bounds_t val_bounds, struct uniqtype *static_guessed_srcval_pointee_type);
 
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_from_shadow_space)(const void *ptr, void **loaded_from);
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_from_shadow_space)(const void *ptr, void **loaded_from)
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_from_shadow_space)(const void *ptr, void **loaded_from);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_from_shadow_space)(const void *ptr, void **loaded_from)
 {
 #ifndef LIBCRUNCH_NO_SHADOW_SPACE
 	if (!ptr) return __make_bounds(0, 1);
@@ -1539,8 +1539,8 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	return __libcrunch_make_invalid_bounds(ptr);
 }
 
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t);
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t __attribute__((unused)))
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t __attribute__((unused)))
 {
 	/* We could choose to inline or not:
 	 * - shadow-space lookup
@@ -1554,8 +1554,8 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	return __fetch_bounds_from_shadow_space(ptr, loaded_from);
 }
 
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_full)(const void *ptr, const void *derived, void **loaded_from, struct uniqtype *t);
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_full)(const void *ptr, const void *derived, void **loaded_from, struct uniqtype *t)
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_full)(const void *ptr, const void *derived, void **loaded_from, struct uniqtype *t);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_full)(const void *ptr, const void *derived, void **loaded_from, struct uniqtype *t)
 {
 	if (!ptr) return __libcrunch_make_invalid_bounds(derived);
 	__libcrunch_bounds_t bounds = __fetch_bounds_inl(ptr, loaded_from, t);
