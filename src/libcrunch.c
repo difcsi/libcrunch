@@ -235,7 +235,6 @@ static void restore_cancellation(struct cancellation *old)
 
 static _Bool is_new_in(struct addrlist *l, const void *addr)
 {
-	if (__liballocs_addrlist_contains(l, (void*) addr)) return 0;
 	__liballocs_lock();
 	_Bool is_new = !__liballocs_addrlist_contains(l, (void*) addr);
 	if (is_new) __liballocs_addrlist_add(l, (void*) addr);
