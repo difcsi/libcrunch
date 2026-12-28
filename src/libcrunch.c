@@ -549,7 +549,7 @@ static void early_init(void)
 	{
 		// try opening it
 		crunch_stream_err = fopen(errvar, "w");
-		if (!stream_err)
+		if (!crunch_stream_err)
 		{
 			crunch_stream_err = stderr;
 			debug_println(0, "could not open %s for writing", errvar);
