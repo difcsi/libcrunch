@@ -349,10 +349,10 @@ static void init_shadow_entries(void)
 	*SIZE_STORED(&stderr) = sizeof (FILE);
 	
 	/* HACK: stuff below here is glibc-specific.  */
-	*BASE_STORED((void**) __ctype_b_loc()) = *__ctype_b_loc();
-	*SIZE_STORED((void**) __ctype_b_loc()) = 768;
-	*BASE_STORED((void**) __ctype_toupper_loc()) = *__ctype_toupper_loc();
+	*BASE_STORED((void**) __ctype_b_loc()) = (void*) (*__ctype_b_loc() - 128);
+	*SIZE_STORED((void**) __ctype_b_loc()) = 384 * sizeof (short);
+	*BASE_STORED((void**) __ctype_toupper_loc()) = (void*) (*__ctype_toupper_loc() - 128);
 	*SIZE_STORED((void**) __ctype_toupper_loc()) = 384 * sizeof (int);
-	*BASE_STORED((void**) __ctype_tolower_loc()) = *__ctype_tolower_loc();
+	*BASE_STORED((void**) __ctype_tolower_loc()) = (void*) (*__ctype_tolower_loc() - 128);
 	*SIZE_STORED((void**) __ctype_tolower_loc()) = 384 * sizeof (int);
 }
