@@ -881,6 +881,14 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_
 #endif
 }
 
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_bounds_contain)(__libcrunch_bounds_t bounds, const void *ptr);
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_bounds_contain)(__libcrunch_bounds_t bounds, const void *ptr)
+{
+	unsigned long offset = __libcrunch_detrap(ptr) - (unsigned long) __libcrunch_get_base(bounds, ptr);
+	unsigned long size = __libcrunch_get_size(bounds, ptr);
+	return offset < size || (offset == size && __libcrunch_ptr_trap_bits(ptr) == LIBCRUNCH_TRAP_ONE_PAST);
+}
+
 extern void __ensure_bounds_in_cache(unsigned long ptr, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);
 extern inline void ( __attribute__((always_inline,gnu_inline)) __prefill_cache_hint)(unsigned long ptr, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);
 extern inline void ( __attribute__((always_inline,gnu_inline)) __prefill_cache_hint)(unsigned long ptr, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t)
@@ -1152,7 +1160,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 	if (__libcrunch_bounds_invalid(*p_derivedfrom_bounds, derivedfrom)
 #if defined(LIBCRUNCH_USING_TRAP_PTRS) && !defined(LIBCRUNCH_NO_POINTER_TYPE_INFO)
 			|| (__libcrunch_ptr_trap_bits(derivedfrom) != LIBCRUNCH_TRAP_INVALID
-				&& __libcrunch_detrap(derivedfrom) - base > size)
+				&& !__libcrunch_bounds_contain(*p_derivedfrom_bounds, derivedfrom))
 #endif
 	)
 	{
@@ -1582,9 +1590,7 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	}
 	else if (root && __libcrunch_ptr_trap_bits(*p_ptr) != LIBCRUNCH_TRAP_INVALID)
 	{
-		if (unlikely(__libcrunch_bounds_invalid(root_bounds, root)
-				|| __libcrunch_detrap(root) - (unsigned long) __libcrunch_get_base(root_bounds, root)
-					> __libcrunch_get_size(root_bounds, root)))
+		if (unlikely(!__libcrunch_bounds_contain(root_bounds, root)))
 		{
 			root_bounds = __fetch_bounds_ool(root, root, t);
 		}
