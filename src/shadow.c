@@ -331,7 +331,8 @@ static void init_shadow_entries(void)
 	__push_argument_bounds_base_limit(lims.arg_vector_start, 
 			(unsigned long) lims.arg_vector_start, (unsigned long) (lims.arg_vector_terminator + 1));
 	
-	struct link_map *exe_handle = get_exe_handle();
+	struct link_map *exe_handle = get_highest_loaded_object_below(
+		(void*) auxv_xlookup(auxv_array_start, AT_ENTRY)->a_un.a_val);
 	void *main_addr = fake_dlsym(exe_handle, "main");
 	if (!main_addr) warnx("Could not get address of main; initial cookie will be invalid");
 	// FIXME: also look at static alloc records
