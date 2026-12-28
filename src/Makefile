@@ -146,7 +146,7 @@ liballocs_preload_renamed.a: $(ALLOCS_OUT)/liballocs_preload.a liballocs_cache.o
 
 PRELOAD_WHOLE_ARCHIVES := liballocs_preload_renamed.a $(ALLOCS_OUT)/dlmalloc.a $(LIBRUNT_OUT)/librunt_preload.a
 libcrunch_preload.so libcrunch_stubs.so: LDLIBS += -lz -Wl,--no-as-needed -ldl $(LIBUNWIND_LDLIBS) -lpthread
-libcrunch_preload.so: libcrunch.o cache.o copy.o placement.o $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBALLOCS)/src/private-malloc-wrapped.lds \
+libcrunch_preload.so: libcrunch.o cache.o copy.o placement.o threads.o $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBALLOCS)/src/private-malloc-wrapped.lds \
   $(PRELOAD_WHOLE_ARCHIVES) $(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A)
 	$(CC) $(CFLAGS) -shared -o "$@" $(filter %.o %.lds,$+) $(LDFLAGS) \
 -Wl,--whole-archive $(PRELOAD_WHOLE_ARCHIVES) -Wl,--no-whole-archive \
@@ -154,7 +154,7 @@ $(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A) $(LDLIBS)
 
 stubs.o: CFLAGS += -fPIC 
 
-libcrunch_stubs.so: stubs.o shadow.o $(ALLOCS_OUT)/dummyweaks.o $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBALLOCS)/src/private-malloc-plain.lds \
+libcrunch_stubs.so: stubs.o shadow.o threads.o $(ALLOCS_OUT)/dummyweaks.o $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBALLOCS)/src/private-malloc-plain.lds \
   $(ALLOCS_OUT)/dlmalloc.a $(LIBRUNT_OUT)/librunt.a $(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A)
 	$(CC) $(CFLAGS) -shared -o "$@" $(filter %.o %.lds,$+) $(LDFLAGS) -Wl,--wrap,__liballocs_nudge_mmap \
 -Wl,--whole-archive $(ALLOCS_OUT)/dlmalloc.a -Wl,--no-whole-archive \

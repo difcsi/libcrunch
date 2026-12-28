@@ -188,6 +188,7 @@ void __libcrunch_main_init(void)
 {
 	assert(!done_init);
 	done_init = 1;
+	__libcrunch_ensure_bounds_stack();
 }
 
 /* counters */

@@ -156,28 +156,9 @@ extern char **environ;
 
 static void init_shadow_entries(void);
 
-static void leave_out_of_core_dumps(unsigned long begin, unsigned long end)
-{
-	if (0 != madvise((void*) begin, end - begin, MADV_DONTDUMP))
-	{
-		static const char msg[] = "could not leave the shadow space out of core dumps, so they will be slow\n";
-		raw_write(2, msg, sizeof msg - 1);
-	}
-}
-
 static void init_shadow_space(void) // constructor (declared above)
 {
-	#define BOUNDS_STACK_SIZE (1ul<<30)
-	#define BOUNDS_STACK_GUARD_SIZE 4096
-	char *bounds_stack = mmap(NULL, BOUNDS_STACK_SIZE, PROT_READ|PROT_WRITE,
-		MAP_ANONYMOUS|MAP_PRIVATE|MAP_NORESERVE, -1, 0);
-	if (bounds_stack == MAP_FAILED) abort();
-	leave_out_of_core_dumps((unsigned long) bounds_stack, (unsigned long) bounds_stack + BOUNDS_STACK_SIZE);
-	if (0 != mprotect(bounds_stack, BOUNDS_STACK_GUARD_SIZE, PROT_NONE)) abort();
-
-	/* Actually point bounds_sp to the highest address in the mapping. */
-	__bounds_sp = (unsigned long *) (bounds_stack + BOUNDS_STACK_SIZE - 
-		sizeof (unsigned long));
+	__libcrunch_ensure_bounds_stack();
 
 	struct maps_entry entry;
 	char proc_buf[4096];
