@@ -777,8 +777,13 @@ static void report_failure(const void *site,
 	...)
 {
 	va_list ap;
-	const char *symbolic_address = format_symbolic_address(site);
+	char line[2048];
+	int len = snprintf(line, sizeof line, "Failed check at %p (%s): %s", site,
+		format_symbolic_address(site), check_kind_names[kind]);
 	va_start(ap, fmt);
+	if (len < (int) sizeof line) len += vsnprintf(line + len, sizeof line - len, fmt, ap);
+	va_end(ap);
+	if (len >= (int) sizeof line) strcpy(line + sizeof line - sizeof "...", "...");
 	flockfile(crunch_stream_err);
 	if (last_failed_check.site == site
 			&& last_failed_check.opaque_decider /* deepest_subobject_type */ == found_uniqtype)
@@ -788,17 +793,13 @@ static void report_failure(const void *site,
 	else
 	{
 		report_repeat_failure_summary();
-		debug_printf(0, "Failed check at %p (%s): %s", site,
-			symbolic_address, check_kind_names[kind]);
-		debug_vprintf_nohdr(0, fmt, ap);
-		debug_printf_bare(0, "\n");
+		debug_println(0, "%s", line);
 		last_failed_check.kind = kind;
 		last_failed_check.site = site;
 		// FIXME: the choice of decider depends on the check kind
 		last_failed_check.opaque_decider /* deepest_subobject_type */ = found_uniqtype;
 	}
 	funlockfile(crunch_stream_err);
-	va_end(ap);
 }
 
 static void cache_bounds(const void *range_base, const void *range_limit, unsigned period,
