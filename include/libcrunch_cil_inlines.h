@@ -1591,7 +1591,7 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 {
 	unsigned long offset = (const char*) array - (const char*) container;
 	unsigned long container_size = __libcrunch_get_size(container_bounds, container);
-	if (!__libcrunch_bounds_invalid(container_bounds, container)
+	if (element_size != 0 && !__libcrunch_bounds_invalid(container_bounds, container)
 		&& __libcrunch_get_base(container_bounds, container) == container
 		&& container_size >= offset + size + element_size)
 	{

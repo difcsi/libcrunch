@@ -3154,7 +3154,7 @@ static _Bool runs_to_end_of_block(const struct bounds_query *q, const char *arra
 __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const void *array, const void *container, unsigned long size)
 {
 	__libcrunch_bounds_t declared = __make_bounds((unsigned long) array, (unsigned long) array + size);
-	if (!is_address(container)) return declared;
+	if (!is_address(container) || size == 0) return declared;
 	++__libcrunch_fetch_bounds_called;
 	++__libcrunch_fetch_bounds_missed_cache;
 	struct bounds_query q;
