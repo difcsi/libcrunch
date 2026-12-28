@@ -113,7 +113,8 @@ let debugCilStringForLval lv = if debugging then lvalToCilString lv else ""
 
 let isDeprecated vi = hasAttribute "deprecated" vi.vattr || hasAttribute "deprecated" (typeAttrs vi.vtype)
 
-let isMemcpy vi = List.mem vi.vname ["memcpy"; "__builtin_memcpy"; "__builtin___memcpy_chk"]
+let isMemcpy vi = List.mem vi.vname ["memcpy"; "__builtin_memcpy"; "__builtin___memcpy_chk";
+    "mempcpy"; "__builtin_mempcpy"; "__builtin___mempcpy_chk"]
 
 let instrLoc (maybeInst : Cil.instr option) =
    match maybeInst with 
