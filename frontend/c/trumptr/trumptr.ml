@@ -250,7 +250,7 @@ let rec tIsIndirectedAbstractLvalueTypeRec (t : Cil.typ) =
 let tIsIndirectedAbstractLvalueType (t : Cil.typ) =
     let result = tIsIndirectedAbstractLvalueTypeRec t in
     (if result then
-                (output_string stderr ("type " ^ (typToString t) ^ ", ultimate pointee " ^ (typToString (ultimatePointeeT t)) ^ ", is an indirection of an abstract lvalue type\n");
+                (debug_print 1 ("type " ^ (typToString t) ^ ", ultimate pointee " ^ (typToString (ultimatePointeeT t)) ^ ", is an indirection of an abstract lvalue type\n");
                 result)
             else result)
 
