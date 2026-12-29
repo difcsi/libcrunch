@@ -128,7 +128,7 @@ let mkCheckInstrs
   let instrs = 
   [
     (* first enqueue an assignment of the whole cast to exprTmpVar *)
-    Set( (Var(exprTmpVar), NoOffset), e, loc )
+    Set( (Var(exprTmpVar), NoOffset), e, loc, loc )
     ;
     (* next enqueue the is_a (or whatever) call *)
     Call( Some((Var(checkTmpVar), NoOffset)), (* return value dest *)
@@ -138,6 +138,7 @@ let mkCheckInstrs
             Lval(Var(exprTmpVar), NoOffset);
             (* second argument is the uniqtype or the typestr *)
           ] @ checkExtraArgs,
+          loc,
           loc
     )
     ;
@@ -147,11 +148,12 @@ let mkCheckInstrs
           [
             (* arg is the check result *)
             Lval(Var(checkTmpVar), NoOffset);
-            Const(CStr(testFunVar.vname ^ "(" ^ exprTmpVar.vname ^ ", " ^ checkArgString ^ ")"));
-            Const(CStr( loc.file ));
-            Const(CInt64(Int64.of_int (if loc.line == -1 then 0 else loc.line), IUInt, None));
-            Const(CStr( enclosingFunction.svar.vname ))
+            Const(CStr(testFunVar.vname ^ "(" ^ exprTmpVar.vname ^ ", " ^ checkArgString ^ ")", No_encoding));
+            Const(CStr( loc.file, No_encoding ));
+            Const(CInt(cilint_of_int64 (Int64.of_int (if loc.line == -1 then 0 else loc.line)), IUInt, None));
+            Const(CStr( enclosingFunction.svar.vname, No_encoding ))
           ],
+          loc,
           loc
     )
   ]
@@ -177,10 +179,10 @@ let mkCheckInstrsForTargetType
           else if (tsIsFunction concretePtdts) then "__is_a_function_refiningU"
           else match (findLikeA canonicalName likeATypeNames) with
             None ->
-                debug_print 1 ("not using __like_a because " ^ (Pretty.sprint 80 (d_typsig () (concretePtdts))) ^ "(" ^ canonicalName ^ ") is not in \"" ^ likeAStr ^ "\"\n"); flush Pervasives.stderr;
+                debug_print 1 ("not using __like_a because " ^ (Pretty.sprint 80 (d_typsig () (concretePtdts))) ^ "(" ^ canonicalName ^ ") is not in \"" ^ likeAStr ^ "\"\n"); flush Stdlib.stderr;
                 "__is_aU"
           | Some(_) -> 
-                debug_print 1 ("using __like_a! because " ^ (Pretty.sprint 80 (d_typsig () (concretePtdts))) ^ "(" ^ canonicalName ^ ") is in \"" ^ likeAStr ^ "\"\n"); flush Pervasives.stderr;
+                debug_print 1 ("using __like_a! because " ^ (Pretty.sprint 80 (d_typsig () (concretePtdts))) ^ "(" ^ canonicalName ^ ") is in \"" ^ likeAStr ^ "\"\n"); flush Stdlib.stderr;
                 "__like_aU"
       end
       in 
@@ -196,6 +198,12 @@ let mkCheckInstrsForTargetType
       in
       mkCheckInstrs e enclosingFunction testFunVar inlineAssertFun (instrLoc !currentInst) ourCheckArgs uniqtypeS uniqtypeGlobals currentInst
  end
+
+let isGenericPointerType (t : Cil.typ) =
+    let ts = Cil.typeSig t
+    in
+    indirectionLevel ts >= 1
+    && ultimatePointeeTs (getConcreteType ts) = Cil.typeSig(voidType)
 
 (* We actually care about "abstract" types. These are types T that the user
  * has requested we use the more relaxed __loosely_like_a(T) check for.
@@ -228,6 +236,11 @@ let isAbstractLvalueType (t : Cil.typ) =
          * necessary? ONLY IF we see through subobjects
          * in our __loosely_like_a check. It'll be easier
          * not to, initially. *)
+
+let rec pointeeT someT = match someT with
+    TPtr(pt, _) -> pt
+  | TNamed(ti, _) -> pointeeT ti.ttype
+  | _ -> raise Not_found
 
 let rec tIsIndirectedAbstractLvalueTypeRec (t : Cil.typ) =
     isPointerType t
@@ -267,8 +280,25 @@ class trumPtrExprVisitor = fun enclosingFile ->
   val uniqtypeGlobals : Cil.global UniqtypeMap.t ref = ref UniqtypeMap.empty
 
   val currentInst : instr option ref = ref None
+
+  val vlaTypeInstrs : (int, instr list) Hashtbl.t = Hashtbl.create 13
+
+  method vvdec (v: varinfo) : varinfo visitAction =
+    if v.vhasdeclinstruction then SkipChildren else DoChildren
+
   method vinst (i: instr) : instr list visitAction = begin
     currentInst := Some(i); (* used from vexpr *)
+    (match i with
+      VarDecl(v, _) ->
+        let instrs = try Hashtbl.find vlaTypeInstrs v.vid
+          with Not_found ->
+            v.vtype <- visitCilType (self :> cilVisitor) v.vtype;
+            let queued = self#unqueueInstr () in
+            Hashtbl.add vlaTypeInstrs v.vid queued;
+            queued
+        in
+        self#queueInstr instrs
+    | _ -> ());
     
     (* Note that for function calls the CIL documentation says
      *
@@ -353,14 +383,14 @@ class trumPtrExprVisitor = fun enclosingFile ->
       | _ -> false
     in
     let (maybeWrittenLv, doingWrite, writtenType, doingIndirectCall) = match i with 
-      Set(lv, e, l) -> (Some(lv), true, Cil.typeOf (Lval(lv)), false)
-    | Call(Some lv, f, _, _) -> (Some(lv), true, Cil.typeOf (Lval(lv)), callIsIndirect f)
+      Set(lv, e, l, _) -> (Some(lv), true, Cil.typeOf (Lval(lv)), false)
+    | Call(Some lv, f, _, _, _) -> (Some(lv), true, Cil.typeOf (Lval(lv)), callIsIndirect f)
     | _ -> (None, false, TVoid([]), false)
     in
     let precondCheckInstrs = 
       if sloppyFps then
         match i with 
-          Call(_, funExpr, args, location) -> 
+          Call(_, funExpr, args, location, _) -> 
             let maybeFpts = getFunctionPointerTypeSig funExpr
             in
             begin
@@ -380,10 +410,10 @@ class trumPtrExprVisitor = fun enclosingFile ->
                          * cast to a long. Otherwise it's a pass-by-value struct or union and we
                          * pass zero. *)
                         match (Cil.typeSig (Cil.typeOf expr)) with
-                        | TSBase(_) -> CastE(TInt(ILong, []), expr)
-                        | TSPtr(_, _) -> CastE(TInt(ILong, []), expr)
-                        | TSEnum(_, _) -> CastE(TInt(ILong, []), expr)
-                        | _ -> Const(CInt64((Int64.of_int 0), IInt, None))
+                        | TSBase(_) -> CastE(Explicit, TInt(ILong, []), expr)
+                        | TSPtr(_, _) -> CastE(Explicit, TInt(ILong, []), expr)
+                        | TSEnum(_, _) -> CastE(Explicit, TInt(ILong, []), expr)
+                        | _ -> Const(CInt(cilint_of_int64 (Int64.of_int 0), IInt, None))
                     in 
                     [
                       (* enqueue the checkargs call *)
@@ -393,8 +423,9 @@ class trumPtrExprVisitor = fun enclosingFile ->
                               (* first arg is the function pointer *)
                               funExpr; 
                               (* second argument is the number of args *we're* passing *)
-                              Const(CInt64(Int64.of_int(List.length args), IInt, None))
+                              Const(CInt(cilint_of_int64 (Int64.of_int(List.length args)), IInt, None))
                             ] @ (List.map makeCheckArgArg args) (* remaining args are the same as we're passing *),
+                            instrLoc !currentInst,
                             instrLoc !currentInst
                       );
                       (* then enqueue the assertion about its result *)
@@ -402,12 +433,13 @@ class trumPtrExprVisitor = fun enclosingFile ->
                             (Lval(Var(inlineAssertFun.svar),NoOffset)),
                             [
                               (* arg is the expression: check result == 0 *)
-                              BinOp(Eq, Lval(Var(checkTmpVar), NoOffset), Const(CInt64(Int64.of_int(0), IInt, None)), Cil.intType);
-                              Const(CStr("args check FIXME better message please"));
-                              Const(CStr( location.file ));
-                              Const(CInt64(Int64.of_int (if location.line == -1 then 0 else location.line), IUInt, None));
-                              Const(CStr( enclosingFunction.svar.vname ))
+                              BinOp(Eq, Lval(Var(checkTmpVar), NoOffset), Const(CInt(cilint_of_int64 (Int64.of_int(0)), IInt, None)), Cil.intType);
+                              Const(CStr("args check FIXME better message please", No_encoding));
+                              Const(CStr( location.file, No_encoding ));
+                              Const(CInt(cilint_of_int64 (Int64.of_int (if location.line == -1 then 0 else location.line)), IUInt, None));
+                              Const(CStr( enclosingFunction.svar.vname, No_encoding ))
                             ],
+                           instrLoc !currentInst,
                            instrLoc !currentInst
                       )
                      (* NOTE: return value handling is in postcondCheckInstrs *)
@@ -431,13 +463,13 @@ class trumPtrExprVisitor = fun enclosingFile ->
         | None -> failwith "logic error"
         in
         match i with 
-          Set(lv, e, l) -> 
-            [ Set((Var(writtenValueTempVar),NoOffset), e, l)
-            ; Set(lv, Lval(Var(writtenValueTempVar),NoOffset), l)
+          Set(lv, e, l, eloc) -> 
+            [ Set((Var(writtenValueTempVar),NoOffset), e, l, eloc)
+            ; Set(lv, Lval(Var(writtenValueTempVar),NoOffset), l, eloc)
             ]
-        | Call(Some lv, f, args, l) -> 
-            [ Call(Some (Var(writtenValueTempVar), NoOffset), f, args, l)
-            ; Set(lv, Lval(Var(writtenValueTempVar),NoOffset), l)
+        | Call(Some lv, f, args, l, eloc) -> 
+            [ Call(Some (Var(writtenValueTempVar), NoOffset), f, args, l, eloc)
+            ; Set(lv, Lval(Var(writtenValueTempVar),NoOffset), l, eloc)
             ]
         | _ -> failwith "unexpected instruction"
       end else [i]
@@ -470,6 +502,7 @@ class trumPtrExprVisitor = fun enclosingFile ->
                     (* second argument is the pointer we want to store at that location *)
                     Lval(Var(writtenValueTempVar),NoOffset)
                   ],
+                  instrLoc !currentInst,
                   instrLoc !currentInst
             );
             (* then the assertion about its result *)
@@ -477,12 +510,13 @@ class trumPtrExprVisitor = fun enclosingFile ->
                   (Lval(Var(inlineAssertFun.svar),NoOffset)),
                   [
                     (* arg is the expression: check result == 1 *)
-                    BinOp(Eq, Lval(Var(checkTmpVar), NoOffset), Const(CInt64(Int64.of_int(1), IInt, None)), Cil.intType);
-                    Const(CStr("void**... write check FIXME better message please"));
-                    Const(CStr( location.file ));
-                    Const(CInt64(Int64.of_int (if location.line == -1 then 0 else location.line), IUInt, None));
-                    Const(CStr( enclosingFunction.svar.vname ))
+                    BinOp(Eq, Lval(Var(checkTmpVar), NoOffset), Const(CInt(cilint_of_int64 (Int64.of_int(1)), IInt, None)), Cil.intType);
+                    Const(CStr("void**... write check FIXME better message please", No_encoding));
+                    Const(CStr( location.file, No_encoding ));
+                    Const(CInt(cilint_of_int64 (Int64.of_int (if location.line == -1 then 0 else location.line)), IUInt, None));
+                    Const(CStr( enclosingFunction.svar.vname, No_encoding ))
                   ],
+                  location,
                   location
             )
           ]
@@ -528,9 +562,9 @@ class trumPtrExprVisitor = fun enclosingFile ->
       match i with 
           (* CIL rewrites __builtin_va_arg into a three-argument form which is not documented. 
              GAH. *)
-        | Call(_, Lval(Var(v), NoOffset), [arg1; arg2; arg3], l) ->
+        | Call(_, Lval(Var(v), NoOffset), [arg1; arg2; arg3], l, _) ->
             (* debug_print 1 ("hello from va_arg call general case, vname " ^ v.vname ^ "\n"); *)
-            flush Pervasives.stderr;
+            flush Stdlib.stderr;
             let getsVaArg = (v.vname = "__builtin_va_arg" || v.vname = "va_arg")
             in
             let writtenVar = 
@@ -540,13 +574,13 @@ class trumPtrExprVisitor = fun enclosingFile ->
                 in
                 match arg3 with 
                   AddrOf(e) when exprIsPointer e -> Some e
-                | CastE(TPtr(TVoid(_), _), AddrOf(e)) when exprIsPointer e -> Some e
+                | CastE(_, TPtr(TVoid(_), _), AddrOf(e)) when exprIsPointer e -> Some e
                 | _ -> None
             in
             (* debug_print 1 ("hello from va_arg call general case, vname " ^ v.vname ^ ", " 
                 ^ ", getsVaArg is " ^ (if getsVaArg then "true" else "false") ^ ", " 
                 ^ ", writtenVar is " ^ (match writtenVar with Some(_)-> "nonempty" | _ -> "empty") ^ "\n"); *)
-            flush Pervasives.stderr;
+            flush Stdlib.stderr;
             if getsVaArg && writtenVar != None then 
             ( (* debug_print 1 "hello from va_arg call special case\n"; *)
             let writtenExp = match writtenVar with Some(e) -> e | None -> failwith "impossible"
@@ -655,10 +689,11 @@ class trumPtrExprVisitor = fun enclosingFile ->
   
   method vexpr (e: exp) : exp visitAction = 
     let location = match !currentInst with
-      None -> {line = -1; file = "(unknown)"; byte = 0}
+      None -> {Cil.locUnknown with file = "(unknown)"}
     | Some(i) -> begin match i with
-          | Set(lv, e, l) -> l
-          | Call(olv, e, es, l) -> l
+          | Set(lv, e, l, _) -> l
+          | VarDecl(v, l) -> l
+          | Call(olv, e, es, l, _) -> l
           | Asm(attrs, instrs, locs, u, v, l) -> l
       end
     in
@@ -669,7 +704,7 @@ class trumPtrExprVisitor = fun enclosingFile ->
              because they only "fail" if they don't point to valid memory, 
              which is a memory-safety issue
        *)
-      CastE(targetT, subex) -> 
+      CastE(kind, targetT, subex) -> 
           let subexTs = getConcreteType(Cil.typeSig(Cil.typeOf(subex)))
           in 
           let targetTs = getConcreteType(Cil.typeSig(targetT))
@@ -682,9 +717,10 @@ class trumPtrExprVisitor = fun enclosingFile ->
                 Call( None, (* return value dest *)
                      (Lval(Var(traceWidenIntToPointerInlineFun.svar),NoOffset)),  (* lvalue of function to call *)
                         [ 
-                            CastE( (TInt(IULongLong, [])), subex);
+                            CastE(Explicit, (TInt(IULongLong, [])), subex);
                             sizeOf (typeOf subex)
                         ],
+                        instrLoc !currentInst,
                         instrLoc !currentInst
                   )
                 ]
@@ -736,7 +772,7 @@ class trumPtrExprVisitor = fun enclosingFile ->
                 let checkTmpVar = Cil.makeTempVar enclosingFunction intType in 
                 self#queueInstr [
                   (* first enqueue an assignment of the whole cast to exprTmpVar *)
-                  Set( (Var(exprTmpVar), NoOffset), e, instrLoc !currentInst );
+                  Set( (Var(exprTmpVar), NoOffset), e, instrLoc !currentInst, instrLoc !currentInst );
                   (* next enqueue the is_a_pointer_of_degree call *)
                   Call( Some((Var(checkTmpVar), NoOffset)), (* return value dest *)
                         (Lval(Var(looselyLikeAUInlineFun.svar),NoOffset)),  (* lvalue of function to call *)
@@ -757,6 +793,7 @@ class trumPtrExprVisitor = fun enclosingFile ->
                            * about the object on the end of the argument pointer *)
                           (* Const(CInt64((Int64.of_int ((indirectionLevel targetTs) - 1)), IInt, None)) *)
                         ],
+                        instrLoc !currentInst,
                         instrLoc !currentInst
                   );
                   (* then enqueue the assertion about its result *)
@@ -765,16 +802,17 @@ class trumPtrExprVisitor = fun enclosingFile ->
                         [
                           (* arg is the check result *)
                           Lval(Var(checkTmpVar), NoOffset);
-                          Const(CStr("__loosely_like_a(" ^ exprTmpVar.vname ^ ", " ^ string_of_int((indirectionLevel targetTs) - 1) ^ ")"));
-                          Const(CStr( location.file ));
-                          Const(CInt64(Int64.of_int (if location.line == -1 then 0 else location.line), IUInt, None));
-                          Const(CStr( enclosingFunction.svar.vname ))
+                          Const(CStr("__loosely_like_a(" ^ exprTmpVar.vname ^ ", " ^ string_of_int((indirectionLevel targetTs) - 1) ^ ")", No_encoding));
+                          Const(CStr( location.file, No_encoding ));
+                          Const(CInt(cilint_of_int64 (Int64.of_int (if location.line == -1 then 0 else location.line)), IUInt, None));
+                          Const(CStr( enclosingFunction.svar.vname, No_encoding ))
                         ],
+                        instrLoc !currentInst,
                         instrLoc !currentInst
                   )
                 ];
                 (* change to a reference to the decl'd tmp var *)
-                ChangeTo ( CastE(targetT, subex) )
+                ChangeTo ( CastE(kind, targetT, subex) )
               end
           else (* not multiply-indirected void (or rather, not pointer to loose GPCOT) (or rather: abstract lvalue type mumble) *) begin
           match targetTs with 
@@ -799,7 +837,7 @@ class trumPtrExprVisitor = fun enclosingFile ->
             
             *)
           | TSPtr(ptdts, attrs) (* when not isStaticallyNullPtr subex *) -> begin
-              debug_print 1 ("cast to typesig " ^ (Pretty.sprint 80 (d_typsig () ((* getConcreteType( *)Cil.typeSig(targetT) (* ) *) ))) ^ " from " ^ (Pretty.sprint 80 (d_typsig () (Cil.typeSig(Cil.typeOf(subex))))) ^ " %s needs checking!\n"); flush Pervasives.stderr; 
+              debug_print 1 ("cast to typesig " ^ (Pretty.sprint 80 (d_typsig () ((* getConcreteType( *)Cil.typeSig(targetT) (* ) *) ))) ^ " from " ^ (Pretty.sprint 80 (d_typsig () (Cil.typeSig(Cil.typeOf(subex))))) ^ " %s needs checking!\n"); flush Stdlib.stderr; 
               (* enqueue the tmp var decl, assignment and assertion *)
               let concretePtdts = (getConcreteType ptdts)  in
               (* FIXME: use List API! *)
@@ -837,7 +875,7 @@ class trumPtrExprVisitor = fun enclosingFile ->
               in 
               self#queueInstr instrs; 
               (* change to a reference to the decl'd tmp var *)
-              ChangeTo ( CastE(targetT, Lval(Var(resultTmp), NoOffset)) )
+              ChangeTo ( CastE(kind, targetT, Lval(Var(resultTmp), NoOffset)) )
             end (* end TSPtr other cases *)
           | _ -> DoChildren
         end (* end target-ptr case *)
@@ -848,8 +886,7 @@ end (* end match e *)
 let loadFile fn =
   let chan = open_in fn in
   let nchars = in_channel_length chan in
-  let str = String.create nchars in
-  really_input chan str 0 nchars;
+  let str = really_input_string chan nchars in
   close_in chan;
   (str)
 
@@ -867,7 +904,7 @@ let readLines fn =
 
 (* We snarf the function body as a string, and also return a 
  * CIL-friendly location of where we found it. *)
-let getInlineFunctionDefinition name = ("", {line = -1; file = "BLAH FIXME"; byte = 0}) (* FIXME *)
+let getInlineFunctionDefinition name = ("", Cil.locUnknown) (* FIXME *)
 
 class trumPtrFunVisitor = fun fl -> object
   inherit nopCilVisitor
@@ -1000,9 +1037,9 @@ class trumPtrFunVisitor = fun fl -> object
     ;
   
     fl.globals <- newGlobalsList fl.globals [
-         GVarDecl(libcrunchIsInitialized, {line = -1; file = "BLAH FIXME"; byte = 0});
-         GVarDecl(libcrunchBegun, {line = -1; file = "BLAH FIXME"; byte = 0});
-         GVarDecl(libcrunchAbortedTypestr, {line = -1; file = "BLAH FIXME"; byte = 0});
+         GVarDecl(libcrunchIsInitialized, Cil.locUnknown);
+         GVarDecl(libcrunchBegun, Cil.locUnknown);
+         GVarDecl(libcrunchAbortedTypestr, Cil.locUnknown);
          (* GFun(libcrunchGlobalInitFun, {line = -1; file = "BLAH FIXME"; byte = 0}); *)
          (* GFun(libcrunchCheckInitFun, {line = -1; file = "BLAH FIXME"; byte = 0}); *)
          (* GFun(warnxFun, {line = -1; file = "BLAH FIXME"; byte = 0}); *)
@@ -1024,6 +1061,8 @@ class trumPtrFunVisitor = fun fl -> object
       in 
       if startswith f.svar.vname "__liballocs_" 
           || stringEndsWith f.svar.vdecl.file "libcrunch_cil_inlines.h"
+          || stringEndsWith f.svar.vdecl.file "libcrunch_cache.h"
+          || stringEndsWith f.svar.vdecl.file "malloc-meta.h"
           then SkipChildren
       else
           let tpExprVisitor = new trumPtrExprVisitor fl f checkArgsInternalFunDec.svar isASInlineFun isAUInlineFun

@@ -40,6 +40,7 @@ class allocLocalsVisitor
         let addLocal = (fun isFormal -> fun vi -> Hashtbl.add !localsByName vi.vname (vi, isFormal)) in
         List.iter (addLocal false) f.slocals;
         List.iter (addLocal true) f.sformals;
+        let isVariablySized = (fun localName -> (fst (Hashtbl.find !localsByName localName)).vhasdeclinstruction) in
         List.iter (fun localName ->
             (* introduce and initialize pointers for each address-taken local *)
             let (vi, isFormal) = Hashtbl.find !localsByName localName in
@@ -58,6 +59,7 @@ class allocLocalsVisitor
                     Some(Var(ptrVi), NoOffset),
                     Lval(Var(allocationFunc.svar), NoOffset),
                     [SizeOf(vi.vtype)],
+                    vi.vdecl,
                     vi.vdecl
                   )
                 ] @ if isFormal then [Call(
@@ -67,6 +69,7 @@ class allocLocalsVisitor
                          mkAddrOf (Var(vi), NoOffset);
                          SizeOf(vi.vtype)
                         ],
+                        vi.vdecl,
                         vi.vdecl
                     )] else
                        (* FIXME: for the sake of our own robustness,
@@ -74,7 +77,7 @@ class allocLocalsVisitor
                       (*let _ = f.slocals  in *) []
             );
             if not isFormal then f.slocals <- List.filter (fun v -> v != vi) f.slocals else ()
-        ) !tempAddressTakenLocalNames;
+        ) (List.filter (fun localName -> not (isVariablySized localName)) !tempAddressTakenLocalNames);
         DoChildren
     
     method vexp (outerE : Cil.exp) : Cil.exp visitAction =

@@ -46,16 +46,9 @@ extern struct uniqtype __uniqtype__unsigned_char$8;
  * so a sane compiler should still drop the call. We should probably write
  * the dummy return value to a global or something. */
 void warnx(const char *fmt, ...);
-void vwarnx(const char *fmt, __builtin_va_list ap);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wattributes"
-static void ( __attribute__((pure,noinline)) warnx_pure )(const char *fmt, ...)
-{
-	__builtin_va_list ap;
-	__builtin_va_start(ap, fmt);
-	vwarnx(fmt, ap);
-	__builtin_va_end(ap);
-}
+void ( __attribute__((pure)) warnx_pure )(const char *fmt, ...) __asm__("warnx");
 #pragma GCC diagnostic pop
 
 /* Ideally we really want to fit in 64 bits on x86-64. 
@@ -639,7 +632,7 @@ extern inline void *(__attribute__((always_inline,gnu_inline,used)) __libcrunch_
 /* This means "ensure the trap is exactly this, no matter what it was previously. 
  * The safe was is to detrap and retrap. */
 extern inline unsigned long (__attribute__((always_inline,gnu_inline,used)) __libcrunch_retrap)(const void *any_ptr, unsigned short tag);
-extern inline unsigned long (__attribute__((always_inline,gnu_inline,used)) __libcrunch_retrap)(const void *any_ptr, unsigned short tag)
+extern inline unsigned long (__attribute__((always_inline,gnu_inline,used)) __libcrunch_retrap)(const void *any_ptr, unsigned short tag __attribute__((unused)))
 {
 #ifndef LIBCRUNCH_NOOP_INLINES
 	unsigned long val = (unsigned long) any_ptr;
@@ -715,7 +708,7 @@ extern inline void *(__attribute__((always_inline,gnu_inline,used)) __libcrunch_
 }
 
 extern inline unsigned long (__attribute__((always_inline,gnu_inline,used)) __libcrunch_ptr_trap_bits)(const void *maybe_trap/*, unsigned short tag*/);
-extern inline unsigned long (__attribute__((always_inline,gnu_inline,used)) __libcrunch_ptr_trap_bits)(const void *maybe_trap/*, unsigned short tag*/)
+extern inline unsigned long (__attribute__((always_inline,gnu_inline,used)) __libcrunch_ptr_trap_bits)(const void *maybe_trap __attribute__((unused))/*, unsigned short tag*/)
 {
 #ifndef LIBCRUNCH_NOOP_INLINES
 #ifdef LIBCRUNCH_USING_TRAP_PTRS
@@ -752,7 +745,7 @@ extern inline unsigned long (__attribute__((always_inline,gnu_inline,used)) __li
 #endif
 }
 extern inline int (__attribute__((always_inline,gnu_inline,used)) __libcrunch_is_trap_ptr)(const void *maybe_trap/*, unsigned short tag*/);
-extern inline int (__attribute__((always_inline,gnu_inline,used)) __libcrunch_is_trap_ptr)(const void *maybe_trap/*, unsigned short tag*/)
+extern inline int (__attribute__((always_inline,gnu_inline,used)) __libcrunch_is_trap_ptr)(const void *maybe_trap __attribute__((unused))/*, unsigned short tag*/)
 {
 #ifndef LIBCRUNCH_NOOP_INLINES
 #ifdef LIBCRUNCH_USING_TRAP_PTRS
@@ -896,7 +889,7 @@ extern inline void ( __attribute__((always_inline,gnu_inline)) __prefill_cache_h
 }
 
 extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t, unsigned long t_sz);
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t, unsigned long t_sz)
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t __attribute__((unused)), unsigned long t_sz)
 {
 	/* We understand trap ptrs */
 	const void *testptr;
@@ -977,7 +970,7 @@ extern __libcrunch_bounds_t (__attribute__((const)) __fetch_bounds_ool_via_dladd
 /* Both in libcrunch.c. */
 
 extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __primary_check_derive_ptr)(const void **p_derived, const void *derivedfrom, /* __libcrunch_bounds_t *opt_derived_bounds, */ __libcrunch_bounds_t derivedfrom_bounds, unsigned long t_sz __attribute__((unused)));
-extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __primary_check_derive_ptr)(const void **p_derived, const void *derivedfrom, /* __libcrunch_bounds_t *opt_derived_bounds, */ __libcrunch_bounds_t derivedfrom_bounds, unsigned long t_sz __attribute__((unused)))
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __primary_check_derive_ptr)(const void **p_derived __attribute__((unused)), const void *derivedfrom __attribute__((unused)), /* __libcrunch_bounds_t *opt_derived_bounds, */ __libcrunch_bounds_t derivedfrom_bounds __attribute__((unused)), unsigned long t_sz __attribute__((unused)))
 {
 #ifdef LIBCRUNCH_KEEP_EXPENSIVE_COUNTS
 	++__libcrunch_ptr_derivations;
@@ -1266,7 +1259,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 #endif
 }
 extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,2,3))) __full_check_derive_ptr)(const void **p_derived, const void *derivedfrom, /* __libcrunch_bounds_t *opt_derived_bounds, */ __libcrunch_bounds_t *derivedfrom_bounds, struct uniqtype *t, unsigned long t_sz);
-extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,2,3))) __full_check_derive_ptr)(const void **p_derived, const void *derivedfrom, /* __libcrunch_bounds_t *opt_derived_bounds, */ __libcrunch_bounds_t *derivedfrom_bounds, struct uniqtype *t, unsigned long t_sz)
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,2,3))) __full_check_derive_ptr)(const void **p_derived __attribute__((unused)), const void *derivedfrom __attribute__((unused)), /* __libcrunch_bounds_t *opt_derived_bounds, */ __libcrunch_bounds_t *derivedfrom_bounds __attribute__((unused)), struct uniqtype *t __attribute__((unused)), unsigned long t_sz __attribute__((unused)))
 {
 #ifndef LIBCRUNCH_NOOP_INLINES
 #ifndef LIBCRUNCH_CHECK_DERIVE
@@ -1523,7 +1516,7 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 }
 
 extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t);
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t)
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t __attribute__((unused)))
 {
 	/* We could choose to inline or not:
 	 * - shadow-space lookup
@@ -1935,7 +1928,7 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __cleanup_bou
 }
 
 extern inline void (__attribute__((always_inline,gnu_inline,used)) __primary_secondary_derive_transition)(const void **p_derived, const void *derivedfrom, __libcrunch_bounds_t *p_derivedfrom_bounds, struct uniqtype *t, unsigned long t_sz);
-extern inline void (__attribute__((always_inline,gnu_inline,used)) __primary_secondary_derive_transition)(const void **p_derived, const void *derivedfrom, __libcrunch_bounds_t *p_derivedfrom_bounds, struct uniqtype *t, unsigned long t_sz)
+extern inline void (__attribute__((always_inline,gnu_inline,used)) __primary_secondary_derive_transition)(const void **p_derived __attribute__((unused)), const void *derivedfrom __attribute__((unused)), __libcrunch_bounds_t *p_derivedfrom_bounds __attribute__((unused)), struct uniqtype *t __attribute__((unused)), unsigned long t_sz __attribute__((unused)))
 {
 #ifdef LIBCRUNCH_NO_SPLIT_PATH
 	abort();
@@ -1952,7 +1945,7 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __primary_sec
 #endif
 }
 extern inline void (__attribute__((always_inline,gnu_inline,used)) __primary_secondary_deref_transition)(const void *derived, __libcrunch_bounds_t derivedfrom_bounds);
-extern inline void (__attribute__((always_inline,gnu_inline,used)) __primary_secondary_deref_transition)(const void *derived, __libcrunch_bounds_t derivedfrom_bounds)
+extern inline void (__attribute__((always_inline,gnu_inline,used)) __primary_secondary_deref_transition)(const void *derived __attribute__((unused)), __libcrunch_bounds_t derivedfrom_bounds __attribute__((unused)))
 {
 #ifdef LIBCRUNCH_NO_SPLIT_PATH
 	abort();

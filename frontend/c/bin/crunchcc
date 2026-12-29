@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ... or for debugging, use something like
 #!/home/stephen/bin/gdbrun python
 
@@ -7,40 +7,42 @@ import os, sys, re, subprocess, tempfile
 
 # to find liballocs, we can either
 # - use the python path
-# - use ../liballocs from the toplevel dir
+# - use contrib/liballocs in our own tree
 # - use the LIBALLOCS env var
+LIBCRUNCH_BASE = os.path.realpath(os.path.dirname(os.path.realpath(__file__)) + "/../../..")
 if "LIBALLOCS" in os.environ:
     liballocs_base = os.path.realpath(os.environ["LIBALLOCS"])
 else:
-    liballocs_base = os.path.realpath(os.path.dirname(sys.argv[0]) + "/../../../../liballocs/")
+    liballocs_base = LIBCRUNCH_BASE + "/contrib/liballocs"
 sys.path.append(liballocs_base + "/tools")
 sys.path.append(liballocs_base + "/tools/lang/c/lib")
 from allocscc import AllocsCC
 
 class CrunchCC(AllocsCC):
     
+    def getBasicCompilerCommand(self):
+        if self.onlyPreprocessing() and not "ALLOCSCC_CC" in os.environ:
+            return self.getPlainCCompilerCommand()
+        return AllocsCC.getBasicCompilerCommand(self)
+
     def getIncludeArgs(self, sourceFiles):
         # PROBLEM: if we have a mixture of C and preprocessed-but-non-C, this will break.
         return AllocsCC.getIncludeArgs(self, sourceFiles) + \
              (["-I" + self.getLibAllocsBaseDir() + "/include", \
                 "-include", self.getLibAllocsBaseDir() + "/contrib/liballocstool/include/uniqtype-defs.h", \
                  "-include", \
-                os.path.dirname(__file__) + "/../../../include/libcrunch_cil_inlines.h"] \
-                  if (len(sourceFiles) > 0 and self.areAllSourceFilesC(sourceFiles)) else [])
+                LIBCRUNCH_BASE + "/include/libcrunch_cil_inlines.h"] \
+                  if (len(sourceFiles) > 0 and self.areAllSourceFilesC(sourceFiles) \
+                      and not self.onlyPreprocessing()) else [])
         
     def getCillyArgs(self, sourceFiles):
         # PROBLEM: if we have a mixture of C and non-C, this will break.
         return AllocsCC.getCillyArgs(self, sourceFiles) + \
-            ["--keepunused"] \
-            + (["--load=%s" % (os.path.dirname(sys.argv[0]) + "/../dumpreftypes/dumpreftypes.cmxs"),  "--dodumpreftypes", \
-               "--load=%s" % (os.path.dirname(sys.argv[0]) + "/../trumptr/trumptr.cmxs"), \
+            (["--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/dumpreftypes/dumpreftypes.cmxs"),  "--dodumpreftypes", \
+               "--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/trumptr/trumptr.cmxs"), \
                "--dotrumptr" \
-             ] if (len(sourceFiles) > 0 and self.areAllSourceFilesC(sourceFiles)) else []) + \
-            ["-Wno-unused-variable", "-Wno-unused-label"]
-            # We need the above -Wno-unused-... because CIL creates
-            # some unused stuff (unavoidably, I believe) which will
-            # make compilation done with -Werror barf if we don't
-            # silence them.
+             ] if (len(sourceFiles) > 0 and self.areAllSourceFilesC(sourceFiles) \
+                   and not self.onlyPreprocessing()) else [])
     
     def getLibNameStem(self):
         return "crunch"
@@ -49,7 +51,7 @@ class CrunchCC(AllocsCC):
         return "stubs"
      
     def getLinkPath(self):
-        return os.path.dirname(__file__) + "/../../../lib"
+        return LIBCRUNCH_BASE + "/lib"
 
 if __name__ == '__main__':
     wrapper = CrunchCC()
