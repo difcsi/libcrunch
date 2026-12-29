@@ -29,7 +29,7 @@ endif
 export OCAMLPATH := $(dir $(CIL_LIBDIR))$(if $(OCAMLPATH),:$(OCAMLPATH))
 
 CILLY ?= $(CIL_LIBDIR)/../../bin/cilly
-CIL_TOOLS := trumptr vsimplemem vsimpleaddr dumpreftypes ptrintarith alloclocals
+CIL_TOOLS := trumptr vsimplemem vsimpleaddr dumpreftypes ptrintarith alloclocals shadow crunchbound
 OCAMLFLAGS += -package findlib -package goblint-cil
 OCAMLFLAGS += -I $(LIBALLOCS)/tools/lang/c/cilallocs
 OCAMLFLAGS += -open GoblintCil -open GoblintCil.Cilint

@@ -59,7 +59,7 @@ __liballocs_find_span(struct uniqtype *u, unsigned target_offset,
 			p_rel - &u->related[0] < UNIQTYPE_COMPOSITE_MEMBER_COUNT(u)
 			&& p_rel->un.memb.off <= target_offset; ++p_rel)
 		{
-			if (p_rel->un.memb.off + p_rel->un.memb.ptr->pos_maxoff > target_offset)
+			if ((unsigned long) p_rel->un.memb.off + p_rel->un.memb.ptr->pos_maxoff > target_offset)
 			{
 				return p_rel;
 			}
@@ -113,7 +113,7 @@ __liballocs_find_span(struct uniqtype *u, unsigned target_offset,
 	assert((lower_ind+1 == num_contained
 		|| u->related[lower_ind+1].un.memb.off > target_offset) &&
 		"found offset is the greatest");
-	unsigned span_end_offset = u->related[lower_ind].un.memb.off
+	unsigned long span_end_offset = (unsigned long) u->related[lower_ind].un.memb.off
 		+ u->related[lower_ind].un.memb.ptr->pos_maxoff;
 	if (span_end_offset <= target_offset) return NULL;
 	/* ... but we might not have found the *first* contained object
@@ -127,7 +127,7 @@ __liballocs_find_span(struct uniqtype *u, unsigned target_offset,
 	while (
 		lower_ind > 0
 			&& u->related[lower_ind-1].un.memb.off == cur_off
-			&& u->related[lower_ind-1].un.memb.off + u->related[lower_ind-1].un.memb.ptr->pos_maxoff
+			&& (unsigned long) u->related[lower_ind-1].un.memb.off + u->related[lower_ind-1].un.memb.ptr->pos_maxoff
 				> target_offset
 	) --lower_ind;
 	return &u->related[lower_ind];

@@ -56,12 +56,7 @@ static int check_maps_cb(struct maps_entry *ent, char *linebuf, void *arg)
 		}
 	}
 	
-	if (
-		   is_in_range(0x000000000000ul, 0x055555555554ul, ent->first, ent->second - 1)
-		|| is_in_range(0x2aaaaaaab000ul, 0x2ffffffffffful, ent->first, ent->second - 1)
-		|| is_in_range(0x555555556000ul, 0x565555556000ul, ent->first, ent->second - 1)
-		|| is_in_range(0x7aaaaaaab000ul, 0x7ffffffffffful, ent->first, ent->second - 1)
-		)
+	if (__libcrunch_has_shadow(ent->first, ent->second - ent->first))
 	{
 		// okay -- we shadow these
 	}
@@ -172,12 +167,16 @@ static void leave_out_of_core_dumps(unsigned long begin, unsigned long end)
 
 static void init_shadow_space(void) // constructor (declared above)
 {
-	#define BOUNDS_STACK_SIZE 65536
-	__bounds_sp = mmap(NULL, BOUNDS_STACK_SIZE, PROT_READ|PROT_WRITE,
-		MAP_ANONYMOUS|MAP_PRIVATE|MAP_GROWSDOWN, -1, 0);
+	#define BOUNDS_STACK_SIZE (1ul<<30)
+	#define BOUNDS_STACK_GUARD_SIZE 4096
+	char *bounds_stack = mmap(NULL, BOUNDS_STACK_SIZE, PROT_READ|PROT_WRITE,
+		MAP_ANONYMOUS|MAP_PRIVATE|MAP_NORESERVE, -1, 0);
+	if (bounds_stack == MAP_FAILED) abort();
+	leave_out_of_core_dumps((unsigned long) bounds_stack, (unsigned long) bounds_stack + BOUNDS_STACK_SIZE);
+	if (0 != mprotect(bounds_stack, BOUNDS_STACK_GUARD_SIZE, PROT_NONE)) abort();
 
 	/* Actually point bounds_sp to the highest address in the mapping. */
-	__bounds_sp = (unsigned long *) ((char*) __bounds_sp + BOUNDS_STACK_SIZE - 
+	__bounds_sp = (unsigned long *) (bounds_stack + BOUNDS_STACK_SIZE - 
 		sizeof (unsigned long));
 
 	struct maps_entry entry;
@@ -234,11 +233,11 @@ static void init_shadow_space(void) // constructor (declared above)
 		MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED, -1, 0);
 	if (__libcrunch_bounds_bases_region_2a != (void*) 0x5aaaaaaab000ul) abort();
 	leave_out_of_core_dumps(0x5aaaaaaab000ul, 0x600000000000ul);
-	__libcrunch_bounds_bases_region_55 = mmap(/* base */ (void*) 0x255555556000ul,
-		/* size */ 0x265555556000ul - 0x255555556000ul, PROT_READ|PROT_WRITE,
+	__libcrunch_bounds_bases_region_55 = mmap(/* base */ (void*) 0x255555554000ul,
+		/* size */ 0x265555556000ul - 0x255555554000ul, PROT_READ|PROT_WRITE,
 		MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED, -1, 0);
-	if (__libcrunch_bounds_bases_region_55 != (void*) 0x255555556000) abort();
-	leave_out_of_core_dumps(0x255555556000ul, 0x265555556000ul);
+	if (__libcrunch_bounds_bases_region_55 != (void*) 0x255555554000ul) abort();
+	leave_out_of_core_dumps(0x255555554000ul, 0x265555556000ul);
 	__libcrunch_bounds_bases_region_7a = mmap(/* base */ (void*) 0x0aaaaaaab000ul, 
 		/* size */ 0x100000000000ul - 0x0aaaaaaab000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED, -1, 0);
@@ -269,21 +268,21 @@ static void init_shadow_space(void) // constructor (declared above)
 	leave_out_of_core_dumps(0x080000000000ul, 0x0aaaaaaab000ul);
 	if (!libcrunch_is_loaded && fd != -1 &&
 		*(unsigned *) __libcrunch_bounds_sizes_region_00 != 0xffffffffu) abort();
-	__libcrunch_bounds_sizes_region_2a = mmap(/* base */ (void*) 0x1d5555556000ul, 
-		/* size */ 0x22aaaaaab000ul - 0x1d5555556000ul, PROT_READ|PROT_WRITE, 
+	__libcrunch_bounds_sizes_region_2a = mmap(/* base */ (void*) 0x1d5555555000ul, 
+		/* size */ 0x22aaaaaab000ul - 0x1d5555555000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|flags|MAP_NORESERVE|MAP_FIXED, fd, 0);
-	if (__libcrunch_bounds_sizes_region_2a != (void*) 0x1d5555556000ul) abort();
-	leave_out_of_core_dumps(0x1d5555556000ul, 0x22aaaaaab000ul);
+	if (__libcrunch_bounds_sizes_region_2a != (void*) 0x1d5555555000ul) abort();
+	leave_out_of_core_dumps(0x1d5555555000ul, 0x22aaaaaab000ul);
 	__libcrunch_bounds_sizes_region_55 = mmap(/* base */ (void*) 0x32aa80000000ul,
 		/* size */ 0x332aaaaab000ul - 0x32aa80000000ul, PROT_READ|PROT_WRITE,
 		MAP_PRIVATE|flags|MAP_NORESERVE|MAP_FIXED, fd, 0);
 	if (__libcrunch_bounds_sizes_region_55 != (void*) 0x32aa80000000ul) abort();
 	leave_out_of_core_dumps(0x32aa80000000ul, 0x332aaaaab000ul);
-	__libcrunch_bounds_sizes_region_7a = mmap(/* base */ (void*) 0x455555556000ul, 
-		/* size */ 0x480000000000ul - 0x455555556000ul, PROT_READ|PROT_WRITE, 
+	__libcrunch_bounds_sizes_region_7a = mmap(/* base */ (void*) 0x455555555000ul, 
+		/* size */ 0x480000000000ul - 0x455555555000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|flags|MAP_NORESERVE|MAP_FIXED, fd, 0);
-	if (__libcrunch_bounds_sizes_region_7a != (void*) 0x455555556000ul) abort();
-	leave_out_of_core_dumps(0x455555556000ul, 0x480000000000ul);
+	if (__libcrunch_bounds_sizes_region_7a != (void*) 0x455555555000ul) abort();
+	leave_out_of_core_dumps(0x455555555000ul, 0x480000000000ul);
 
 	if (!libcrunch_is_loaded && fd != -1)
 	{
@@ -349,10 +348,10 @@ static void init_shadow_entries(void)
 	*SIZE_STORED(&stderr) = sizeof (FILE);
 	
 	/* HACK: stuff below here is glibc-specific.  */
-	*BASE_STORED((void**) __ctype_b_loc()) = *__ctype_b_loc();
-	*SIZE_STORED((void**) __ctype_b_loc()) = 768;
-	*BASE_STORED((void**) __ctype_toupper_loc()) = *__ctype_toupper_loc();
+	*BASE_STORED((void**) __ctype_b_loc()) = (void*) (*__ctype_b_loc() - 128);
+	*SIZE_STORED((void**) __ctype_b_loc()) = 384 * sizeof (short);
+	*BASE_STORED((void**) __ctype_toupper_loc()) = (void*) (*__ctype_toupper_loc() - 128);
 	*SIZE_STORED((void**) __ctype_toupper_loc()) = 384 * sizeof (int);
-	*BASE_STORED((void**) __ctype_tolower_loc()) = *__ctype_tolower_loc();
+	*BASE_STORED((void**) __ctype_tolower_loc()) = (void*) (*__ctype_tolower_loc() - 128);
 	*SIZE_STORED((void**) __ctype_tolower_loc()) = 384 * sizeof (int);
 }

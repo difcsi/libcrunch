@@ -102,7 +102,7 @@ int __named_a_internal(const void *obj, const void *r)
 
 int __check_args_internal(const void *obj, int nargs, ...)
 {
-	return 1;
+	return 0;
 }
 
 int __is_a_function_refining_internal(const void *obj, const void *r)
@@ -140,6 +140,20 @@ __libcrunch_bounds_t __fetch_bounds_ool(const void *ptr, const void *derived_ptr
 	return __libcrunch_max_bounds(ptr);
 }
 
+__libcrunch_bounds_t __fetch_bounds_of_last_array(const void *array, const void *container, unsigned long size)
+{
+	return __libcrunch_max_bounds(array);
+}
+
+__libcrunch_bounds_t __fetch_bounds_ool_after_cast(const void *ptr, struct uniqtype *t)
+{
+	return __libcrunch_max_bounds(ptr);
+}
+__libcrunch_bounds_t __fetch_bounds_after_one_past_cast(const void **p_ptr, struct uniqtype *t)
+{
+	*p_ptr = (const void *) __libcrunch_detrap(*p_ptr);
+	return __libcrunch_max_bounds(*p_ptr);
+}
 __libcrunch_bounds_t __fetch_bounds_ool_via_dladdr(const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
 	return __libcrunch_max_bounds(ptr);

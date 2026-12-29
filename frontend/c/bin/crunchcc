@@ -23,7 +23,8 @@ class CrunchCC(AllocsCC):
     def getBasicCompilerCommand(self):
         if self.onlyPreprocessing() and not "ALLOCSCC_CC" in os.environ:
             return self.getPlainCCompilerCommand()
-        return AllocsCC.getBasicCompilerCommand(self)
+        return AllocsCC.getBasicCompilerCommand(self) + \
+            ([] if "CC_IS_CLANG" in os.environ else ["-fno-var-tracking"])
 
     def getIncludeArgs(self, sourceFiles):
         # PROBLEM: if we have a mixture of C and preprocessed-but-non-C, this will break.
@@ -35,8 +36,23 @@ class CrunchCC(AllocsCC):
                   if (len(sourceFiles) > 0 and self.areAllSourceFilesC(sourceFiles) \
                       and not self.onlyPreprocessing()) else [])
         
+    def warnOfUncheckedFiles(self, sourceFiles):
+        if self.onlyPreprocessing():
+            return
+        warning = os.path.basename(sys.argv[0]) + ": warning: not checking %s, because %s\n"
+        cFiles = [f for f in sourceFiles if f.lang == "c" or f.endswith(".c")]
+        others = [f for f in sourceFiles if f not in cFiles]
+        if cFiles and others:
+            sys.stderr.write(warning % (", ".join(cFiles), "the same command compiles " + ", ".join(others) \
+                + ", which isn't C source; use a separate command for each language"))
+        preprocessed = [f for f in others if f.lang == "cpp-output"]
+        if preprocessed:
+            sys.stderr.write(warning % (", ".join(preprocessed), ("it is" if len(preprocessed) == 1 else "they are") \
+                + " already preprocessed; compile the C source instead"))
+
     def getCillyArgs(self, sourceFiles):
         # PROBLEM: if we have a mixture of C and non-C, this will break.
+        self.warnOfUncheckedFiles(sourceFiles)
         return AllocsCC.getCillyArgs(self, sourceFiles) + \
             (["--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/dumpreftypes/dumpreftypes.cmxs"),  "--dodumpreftypes", \
                "--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/trumptr/trumptr.cmxs"), \

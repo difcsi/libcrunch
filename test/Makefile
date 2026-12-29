@@ -172,7 +172,7 @@ RERUN_TESTS_ON_CHANGE := $(sort $(LIBCRUNCH) $(shell find $(dir $(THIS_MAKEFILE)
 $(RERUN_TESTS_ON_CHANGE):
 	@echo "missing: $@" 1>&2; false
 
-NLINES := 30
+NLINES := 32
 
 # Some cases are expected to fail, i.e. generate libcrunch "check failed" stats.
 # Note that bounds errors never do this. HMM. Soon, type errors might not either.
@@ -222,7 +222,8 @@ abort-%/$(FRONTEND)+$(CONFIG)/check-stamp: $(RERUN_TESTS_ON_CHANGE)
 	@echo "frontend $(FRONTEND), config $(CONFIG), expected-fail case is abort-$*" && \
 	out=$$( echo -n "fout is " 1>&2; mktemp | tee /dev/stderr ) && \
 	err=$$( echo -n "ferr is " 1>&2; mktemp | tee /dev/stderr ) && \
-	if $(MAKE) cleanrun-abort-$* 1>$$out 2>$$err; then false; else touch "$@"; fi
+	$(MAKE) cleanbuild-abort-$* 1>$$out 2>$$err || { tail -n$(NLINES) $$err; false; } && \
+	if $(MAKE) run-abort-$* 1>$$out 2>$$err; then false; else touch "$@"; fi
 
 # Some cases are expected to succeed without liballocs being involved.
 checkrun-noquery-%: noquery-%/$(FRONTEND)+$(CONFIG)/check-stamp

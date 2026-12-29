@@ -114,7 +114,7 @@ let feature : Feature.t =
     fd_extraopt = [];
     fd_doit = 
     (function (fl: file) -> (* Unix.sleep 10; *) (* debugging *)
-      visitCilFileSameGlobals (new allocLocalsVisitor fl ["liballocs_cil_inlines.h"; "libcrunch_cil_inlines.h"; "shadowprov_helpers.h"] :> cilVisitor) fl
+      visitCilFileSameGlobals (new allocLocalsVisitor fl ["liballocs_cil_inlines.h"; "libcrunch_cil_inlines.h"; "libcrunch_cache.h"; "malloc-meta.h"; "shadowprov_helpers.h"] :> cilVisitor) fl
     );
     fd_post_check = true;
   } 

@@ -27,8 +27,8 @@
 extern struct uniqtype *pointer_to___uniqtype__signed_char;
 extern struct uniqtype *pointer_to___uniqtype__unsigned_char;
 #else
-extern struct uniqtype __uniqtype__signed_char$8;
-extern struct uniqtype __uniqtype__unsigned_char$8;
+extern struct uniqtype __uniqtype__signed_char$$8 __attribute__((weak));
+extern struct uniqtype __uniqtype__unsigned_char$$8 __attribute__((weak));
 #endif
 
 // #define LIBCRUNCH_WORDSIZE_BOUNDS 1 /* HACK temporary */
@@ -199,12 +199,12 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __libcrunch_ch
 	return 0;
 }
 
-extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_check_local_bounds)(int idx, int limit);
-extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_check_local_bounds)(int idx, int limit)
+extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_check_local_bounds)(long idx, long limit);
+extern inline void (__attribute__((always_inline,gnu_inline,used)) __libcrunch_check_local_bounds)(long idx, long limit)
 {
 #ifndef LIBCRUNCH_NOOP_INLINES
 	/* FIXME: actually do something more sophisticated involving trap pointers here. */
-	if (unlikely(idx >= limit)) abort();
+	if (unlikely((unsigned long) idx >= (unsigned long) limit)) abort();
 #endif
 }
 
@@ -881,6 +881,14 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_
 #endif
 }
 
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_bounds_contain)(__libcrunch_bounds_t bounds, const void *ptr);
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_bounds_contain)(__libcrunch_bounds_t bounds, const void *ptr)
+{
+	unsigned long offset = __libcrunch_detrap(ptr) - (unsigned long) __libcrunch_get_base(bounds, ptr);
+	unsigned long size = __libcrunch_get_size(bounds, ptr);
+	return offset < size || (offset == size && __libcrunch_ptr_trap_bits(ptr) == LIBCRUNCH_TRAP_ONE_PAST);
+}
+
 extern void __ensure_bounds_in_cache(unsigned long ptr, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);
 extern inline void ( __attribute__((always_inline,gnu_inline)) __prefill_cache_hint)(unsigned long ptr, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);
 extern inline void ( __attribute__((always_inline,gnu_inline)) __prefill_cache_hint)(unsigned long ptr, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t)
@@ -905,7 +913,7 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 			&__libcrunch_ool_cache, testptr);
 	// case 1: top-level match
 	if (hit &&
-		QUERY_SIZE_MATCHES_TOPLEVEL_RANGE(*hit, ptr, t_sz)
+		QUERY_SIZE_MATCHES_TOPLEVEL_RANGE(*hit, testptr, t_sz)
 	)
 	{
 		/* Is ptr actually a t? If not, we're in trouble!
@@ -916,23 +924,23 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	// case 2a: offset range match (singleton)
 	// means that obj points at a single instance of t
 	else if (hit &&
-		QUERY_SIZE_MATCHES_OFFSET_RANGE_SINGLETON(*hit, ptr, t_sz)
+		QUERY_SIZE_MATCHES_OFFSET_RANGE_SINGLETON(*hit, testptr, t_sz)
 	)
 	{
-		return __make_bounds((unsigned long) ptr, (unsigned long) ptr + t_sz);
+		return __make_bounds((unsigned long) testptr, (unsigned long) testptr + t_sz);
 	}
 	// case 2b: offset range match (array)
 	// means that obj points at/into an array, with the right modulus for that array
 	// so we want to return the bounds of the whole array
 	else if (hit &&
-		QUERY_SIZE_MATCHES_OFFSET_RANGE_ARRAY(*hit, ptr, t_sz)
+		QUERY_SIZE_MATCHES_OFFSET_RANGE_ARRAY(*hit, testptr, t_sz)
 	)
 	{
 		/* What are the array bounds? They're
 		 * range_base + (diff-rounded-down-to-range-period) + offset_to_t,
 		 * the same + size of array */
 		unsigned long base = (unsigned long) hit->range_base +
-				( /* round down */ hit->period * ((LIBCRUNCH_CACHE_DIFF(*hit, ptr)) / hit->period)) +
+				( /* round down */ hit->period * ((LIBCRUNCH_CACHE_DIFF(*hit, testptr)) / hit->period)) +
 				hit->offset_to_t;
 		return __make_bounds(base, base + UNIQTYPE_QD_SIZE(hit->t));
 	}
@@ -941,17 +949,10 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 			&__libcrunch_fake_bounds_cache, testptr, /* t->pos_maxoff */ t_sz), hit != (void*)0)))
 	{
 		/* We hit a "fake" entry that we use to suppress repeated failures for
-		 * unknown allocations. Bump up the cached limit to that it includes
-		 * the derived pointer. 
+		 * unknown allocations. It says nothing about the memory next to it.
 		 * 
 		 * ALWAYS return max bounds! These will only propagate with the pointer we're
 		 * checking, so don't have a global effect (whereas the cache does). */
-		char *limit_from_derived = (char*) derived
-			 + (hit->t ? ((struct uniqtype *)(unsigned long) hit->t)->pos_maxoff : 1);
-		if (limit_from_derived > (char*) hit->range_limit)
-		{
-			hit->range_limit = limit_from_derived;
-		}
 		return __libcrunch_max_bounds(derived);
 	}
 	return __libcrunch_make_invalid_bounds(ptr);
@@ -962,6 +963,9 @@ extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool)(const voi
  * works on static objects -- it is unaffected by changes in the global state. 
  * FIXME: this isn't really true if we get into loading/unloading shared objs! */
 extern __libcrunch_bounds_t (__attribute__((const)) __fetch_bounds_ool_via_dladdr)(const void *ptr, const void *derived_ptr, struct uniqtype *t);
+extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const void *ptr, struct uniqtype *t);
+extern __libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t);
+extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const void *array, const void *container, unsigned long size);
 #ifdef LIBCRUNCH_NO_POINTER_TYPE_INFO
 #define __fetch_bounds_ool_to_use __fetch_bounds_ool_via_dladdr
 #else
@@ -1002,7 +1006,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __primary_ch
 #else
 	/* Here 'base' is never trapped. */
 	unsigned long base = (unsigned long) __libcrunch_get_base(derivedfrom_bounds, derivedfrom);
-	unsigned long like_trapped_base = (unsigned long) __libcrunch_like_trapped(derivedfrom, (void*) base);
+	unsigned long like_trapped_base __attribute__((unused)) = (unsigned long) __libcrunch_like_trapped(derivedfrom, (void*) base);
 #endif
 	unsigned long size = __libcrunch_get_size(derivedfrom_bounds, derivedfrom);
 	_Bool success;
@@ -1034,8 +1038,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __primary_ch
 	}
 	else if (addr - like_trapped_base == size)
 	{
-		// FIXME: needs to be "re-trap", i.e. no-op if derived was already trapped
-		*p_derived = __libcrunch_trap(*p_derived, LIBCRUNCH_TRAP_ONE_PAST); // TODO: try with conditional trap
+		*p_derived = (const void *) __libcrunch_retrap(*p_derived, LIBCRUNCH_TRAP_ONE_PAST); // TODO: try with conditional trap
 		success = 1;
 	}
 	else success = 0;
@@ -1095,7 +1098,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __primary_ch
 }
 
 extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __check_deref)(const void *ptr, __libcrunch_bounds_t ptr_bounds);
-extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __check_deref)(const void *ptr, __libcrunch_bounds_t ptr_bounds)
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __check_deref)(const void *ptr __attribute__((unused)), __libcrunch_bounds_t ptr_bounds __attribute__((unused)))
 {
 #ifdef LIBCRUNCH_KEEP_EXPENSIVE_COUNTS
 	++__libcrunch_ptr_derefs;
@@ -1156,25 +1159,9 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 	if (!(pre_detrap_addr - naive_base >= size)) __builtin_unreachable();
 	// ensure valid bounds
 	if (__libcrunch_bounds_invalid(*p_derivedfrom_bounds, derivedfrom)
-#ifndef LIBCRUNCH_NO_POINTER_TYPE_INFO
-			||
-			/* Since we're 'experimentally' not widening bounds on cast to char*,
-			 * we need the secondary path to re-fetch them. FIXME: I think it'd
-			 * be better to use (after defining it) UNIQTYPE_IS_CHAR_8BIT_TYPE()
-			 * rather than linking to specific uniqtypes.
-			 *
-			 * Note that this only applies if we have type info. Otherwise we
-			 * should never be narrowing the bounds beyond the allocation limits,
-			 * or at least not expecting a cast to char* to widen them again. */
-#ifdef IN_LIBCRUNCH
-			(  t == pointer_to___uniqtype__signed_char
-			|| t == pointer_to___uniqtype__unsigned_char
-			)
-#else
-			(  t == &__uniqtype__signed_char$8
-			|| t == &__uniqtype__unsigned_char$8
-			)
-#endif
+#if defined(LIBCRUNCH_USING_TRAP_PTRS) && !defined(LIBCRUNCH_NO_POINTER_TYPE_INFO)
+			|| (__libcrunch_ptr_trap_bits(derivedfrom) != LIBCRUNCH_TRAP_INVALID
+				&& !__libcrunch_bounds_contain(*p_derivedfrom_bounds, derivedfrom))
 #endif
 	)
 	{
@@ -1233,7 +1220,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 		warnx_pure("Created one-past pointer at %p: %p (base %p, size %lu)", 
 			__libcrunch_get_pc(), (void*) addr, (void*) base, (unsigned long) size);
 #endif
-		*p_derived = __libcrunch_trap(*p_derived, LIBCRUNCH_TRAP_ONE_PAST);
+		*p_derived = __libcrunch_trap((const void *) addr, LIBCRUNCH_TRAP_ONE_PAST);
 		return 1;
 	}
 #endif
@@ -1246,7 +1233,7 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 #if defined(LIBCRUNCH_ABORT_ON_INVALID_DERIVE)
 	abort();
 #elif defined(LIBCRUNCH_USING_TRAP_PTRS)
-	*p_derived = __libcrunch_trap(*p_derived, LIBCRUNCH_TRAP_INVALID);
+	*p_derived = __libcrunch_trap((const void *) addr, LIBCRUNCH_TRAP_INVALID);
 #else
 	
 #endif
@@ -1290,6 +1277,21 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,2,3)
 #endif
 }
 
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,2,3))) __check_derive_ptr_to_container)(const void **p_derived, const void *derivedfrom, __libcrunch_bounds_t *derivedfrom_bounds, struct uniqtype *t, unsigned long t_sz);
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,2,3))) __check_derive_ptr_to_container)(const void **p_derived, const void *derivedfrom, __libcrunch_bounds_t *derivedfrom_bounds, struct uniqtype *t, unsigned long t_sz)
+{
+#if !defined(LIBCRUNCH_NOOP_INLINES) && defined(LIBCRUNCH_CHECK_DERIVE)
+	if (__libcrunch_ptr_trap_bits(derivedfrom) != LIBCRUNCH_TRAP_INVALID
+			&& __libcrunch_detrap(*p_derived)
+				- (unsigned long) __libcrunch_get_base(*derivedfrom_bounds, derivedfrom)
+				>= __libcrunch_get_size(*derivedfrom_bounds, derivedfrom))
+	{
+		*derivedfrom_bounds = __libcrunch_make_invalid_bounds(derivedfrom);
+	}
+#endif
+	return __full_check_derive_ptr(p_derived, derivedfrom, derivedfrom_bounds, t, t_sz);
+}
+
 /* Shadow-space and bounds stack are already optional. To save noise, make sure 
  * noop-inlines also turns them off. */
 #ifdef LIBCRUNCH_NOOP_INLINES
@@ -1326,7 +1328,7 @@ extern inline void **(__attribute__((always_inline,gnu_inline/*,pure,__const__*/
 	//__asm__ ("mov $0x70, %0 \n"
 	//		 "shl $0x28, %0 \n"
 	//		 "xor %1, %0 \n": "=r"(ret) : "r"(ptr));
-	return (void**)((0x70ul << 0x28) ^ (unsigned long) ptr);
+	return (void**)((0x70ul << 0x28) ^ __libcrunch_detrap(ptr));
 	//return ret;
 }
 extern inline unsigned *(__attribute__((always_inline,gnu_inline/*,pure,__const__*/)) __libcrunch_size_stored_loc)(void *ptr)
@@ -1336,7 +1338,7 @@ extern inline unsigned *(__attribute__((always_inline,gnu_inline/*,pure,__const_
 	//__asm__ ("mov $0x08, %0 \n"
 	//		 "shl $0x28, %0 \n"
 	//		 "add %1, %0 \n": "=r"(ret) : "r"(((unsigned long) ptr)>>1));
-	return (unsigned *)((0x08ul << 0x28) + (((unsigned long) ptr)>>1));
+	return (unsigned *)((0x08ul << 0x28) + (__libcrunch_detrap(ptr)>>1));
 	//return ret;
 }
 
@@ -1346,11 +1348,8 @@ extern inline unsigned *(__attribute__((always_inline,gnu_inline/*,pure,__const_
 #define SIZE_STORED(ptr) (__libcrunch_size_stored_loc(ptr))
 
 extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __shadow_store_bounds_for)(void **stored_pointer_addr, __libcrunch_bounds_t val_bounds, struct uniqtype *t);
-extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __shadow_store_bounds_for)(void **stored_pointer_addr, __libcrunch_bounds_t val_bounds, struct uniqtype *t)
+extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __shadow_store_bounds_for)(void **stored_pointer_addr, __libcrunch_bounds_t val_bounds, struct uniqtype *t __attribute__((unused)))
 {
-	/* This is necessary for polymorphic code requiring "grubbed" pointer type info
-	 * -- see crunchbound. */
-	if (!t) val_bounds = __libcrunch_make_invalid_bounds(/* HACK */ *stored_pointer_addr);
 	/* HMM. Stick with XOR top-three-bits thing for the base.
 	 * we need {0000,0555} -> {7000,7555}
 	 *         {2aaa,2fff} -> {5aaa,5fff}
@@ -1376,6 +1375,47 @@ extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __
 	*(BASE_STORED(stored_pointer_addr)) = (void*)    val_bounds.base;
 #endif
 	*(SIZE_STORED(stored_pointer_addr)) = (unsigned) val_bounds.size;
+}
+
+#define LIBCRUNCH_FOR_EACH_SHADOWED_RANGE(f) \
+	f(0x000000000000ul, 0x055555556000ul) \
+	f(0x2aaaaaaab000ul, 0x300000000000ul) \
+	f(0x555555554000ul, 0x565555556000ul) \
+	f(0x7aaaaaaab000ul, 0x800000000000ul)
+
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_has_shadow)(unsigned long addr, unsigned long n);
+extern inline _Bool (__attribute__((always_inline,gnu_inline,used)) __libcrunch_has_shadow)(unsigned long addr, unsigned long n)
+{
+#define range_contains(begin, end) \
+	|| (n <= (end) - (begin) && addr - (begin) <= (end) - (begin) - n)
+	return 0 LIBCRUNCH_FOR_EACH_SHADOWED_RANGE(range_contains);
+#undef range_contains
+}
+
+extern inline void (__attribute__((always_inline,gnu_inline,used)) __copy_shadow_bounds)(void *dest, const void *src, unsigned long n);
+extern inline void (__attribute__((always_inline,gnu_inline,used)) __copy_shadow_bounds)(void *dest __attribute__((unused)), const void *src __attribute__((unused)), unsigned long n __attribute__((unused)))
+{
+#ifndef LIBCRUNCH_NO_SHADOW_SPACE
+	unsigned long dest_addr = __libcrunch_detrap(dest);
+	unsigned long src_addr = __libcrunch_detrap(src);
+	unsigned long skip = -dest_addr % sizeof (void*);
+	if (n < skip || !__libcrunch_has_shadow(dest_addr, n)) return;
+	_Bool src_has_bounds = (dest_addr - src_addr) % sizeof (void*) == 0 && __libcrunch_has_shadow(src_addr, n);
+	void **to = (void **) (dest_addr + skip);
+	void **from = (void **) (src_addr + skip);
+	unsigned long count = (n - skip) / sizeof (void*);
+	unsigned long i;
+	for (i = 0; i < count; ++i)
+	{
+		unsigned long pos = to <= from ? i : count - 1 - i;
+		unsigned size = src_has_bounds ? *SIZE_STORED(from + pos) : 0;
+		if (size != 0 || *SIZE_STORED(to + pos) != 0)
+		{
+			if (size != 0) *BASE_STORED(to + pos) = *BASE_STORED(from + pos);
+			*SIZE_STORED(to + pos) = size;
+		}
+	}
+#endif
 }
 
 extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __store_pointer_nonlocal)
@@ -1420,9 +1460,12 @@ extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __
 			))
 	{
 #ifndef LIBCRUNCH_NO_POINTER_TYPE_INFO
-		if (val) val_bounds = __fetch_bounds_ool(val, val, val_pointee_type);
-		else val_bounds = __make_bounds(0, 1);
-		if (__libcrunch_bounds_invalid(val_bounds, val)) __builtin_unreachable();
+		if (!val) val_bounds = __make_bounds(0, 1);
+		else if (val_pointee_type)
+		{
+			val_bounds = __fetch_bounds_ool(val, val, val_pointee_type);
+			if (__libcrunch_bounds_invalid(val_bounds, val)) __builtin_unreachable();
+		}
 #else
 		/* Do nothing -- can't do any better in SoftBound mode (if we could get bounds
 		 * via dladdr, we would have fetched them just now... I think. FIXME) */
@@ -1468,8 +1511,8 @@ extern inline void (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __
 /* This is now and out-of-line path. */
 extern void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const void **dest, const void *srcval, __libcrunch_bounds_t val_bounds, struct uniqtype *static_guessed_srcval_pointee_type);
 
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_from_shadow_space)(const void *ptr, void **loaded_from);
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_from_shadow_space)(const void *ptr, void **loaded_from)
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_from_shadow_space)(const void *ptr, void **loaded_from);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_from_shadow_space)(const void *ptr, void **loaded_from)
 {
 #ifndef LIBCRUNCH_NO_SHADOW_SPACE
 	if (!ptr) return __make_bounds(0, 1);
@@ -1515,8 +1558,8 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	return __libcrunch_make_invalid_bounds(ptr);
 }
 
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t);
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t __attribute__((unused)))
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_inl)(const void *ptr, void **loaded_from, struct uniqtype *t __attribute__((unused)))
 {
 	/* We could choose to inline or not:
 	 * - shadow-space lookup
@@ -1530,11 +1573,10 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	return __fetch_bounds_from_shadow_space(ptr, loaded_from);
 }
 
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_full)(const void *ptr, const void *derived, void **loaded_from, struct uniqtype *t);
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1),pure)) __fetch_bounds_full)(const void *ptr, const void *derived, void **loaded_from, struct uniqtype *t)
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_full)(const void *ptr, const void *derived, void **loaded_from, struct uniqtype *t);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,pure)) __fetch_bounds_full)(const void *ptr, const void *derived, void **loaded_from, struct uniqtype *t)
 {
 	if (!ptr) return __libcrunch_make_invalid_bounds(derived);
-	if (!t) return __libcrunch_make_invalid_bounds(derived);
 	__libcrunch_bounds_t bounds = __fetch_bounds_inl(ptr, loaded_from, t);
 	if (unlikely(__libcrunch_bounds_invalid(bounds, ptr)))
 	{
@@ -1542,6 +1584,60 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 		if (__libcrunch_bounds_invalid(bounds, ptr)) __builtin_unreachable();
 	}
 	return bounds;
+}
+
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __bounds_of_last_array)(const void *array, const void *container, unsigned long size, unsigned long element_size, __libcrunch_bounds_t container_bounds);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __bounds_of_last_array)(const void *array, const void *container, unsigned long size, unsigned long element_size, __libcrunch_bounds_t container_bounds)
+{
+	unsigned long offset = (const char*) array - (const char*) container;
+	unsigned long container_size = __libcrunch_get_size(container_bounds, container);
+	if (element_size != 0 && !__libcrunch_bounds_invalid(container_bounds, container)
+		&& __libcrunch_get_base(container_bounds, container) == container
+		&& container_size >= offset + size + element_size)
+	{
+		size = (container_size - offset) / element_size * element_size;
+	}
+	return __make_bounds((unsigned long) array, (unsigned long) array + size);
+}
+
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __fetch_bounds_after_cast)(const void **p_ptr, _Bool fetch_now, struct uniqtype *t);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __fetch_bounds_after_cast)(const void **p_ptr, _Bool fetch_now, struct uniqtype *t)
+{
+#if defined(LIBCRUNCH_USING_TRAP_PTRS) && defined(LIBCRUNCH_CHECK_DERIVE) && !defined(LIBCRUNCH_NO_POINTER_TYPE_INFO)
+	if (unlikely(__libcrunch_ptr_trap_bits(*p_ptr) == LIBCRUNCH_TRAP_ONE_PAST))
+	{
+		return __fetch_bounds_after_one_past_cast(p_ptr, t);
+	}
+#endif
+	return fetch_now && *p_ptr ? __fetch_bounds_ool_after_cast(*p_ptr, t) : __libcrunch_make_invalid_bounds(*p_ptr);
+}
+
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __fetch_bounds_after_arithmetic)(const void **p_ptr, const void *root, __libcrunch_bounds_t root_bounds, struct uniqtype *t);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used,nonnull(1))) __fetch_bounds_after_arithmetic)(const void **p_ptr, const void *root __attribute__((unused)), __libcrunch_bounds_t root_bounds __attribute__((unused)), struct uniqtype *t)
+{
+#if defined(LIBCRUNCH_USING_TRAP_PTRS) && defined(LIBCRUNCH_CHECK_DERIVE) && !defined(LIBCRUNCH_NO_POINTER_TYPE_INFO)
+	unsigned long addr = __libcrunch_detrap(*p_ptr);
+	if (unlikely(__libcrunch_ptr_trap_bits(root) == LIBCRUNCH_TRAP_INVALID))
+	{
+		*p_ptr = __libcrunch_trap((const void *) addr, LIBCRUNCH_TRAP_INVALID);
+	}
+	else if (root && __libcrunch_ptr_trap_bits(*p_ptr) != LIBCRUNCH_TRAP_INVALID)
+	{
+		if (unlikely(!__libcrunch_bounds_contain(root_bounds, root)))
+		{
+			root_bounds = __fetch_bounds_ool(root, root, t);
+		}
+		unsigned long base = (unsigned long) __libcrunch_get_base(root_bounds, root);
+		unsigned long size = __libcrunch_get_size(root_bounds, root);
+		if (addr - base <= size)
+		{
+			*p_ptr = addr - base < size ? (const void *) addr
+				: __libcrunch_trap((const void *) addr, LIBCRUNCH_TRAP_ONE_PAST);
+			return root_bounds;
+		}
+	}
+#endif
+	return __fetch_bounds_after_cast(p_ptr, 1, t);
 }
 
 /* HACK about volatile: see softbound-heap test case. */
@@ -1683,7 +1779,7 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __fetch_and_p
 #ifndef LIBCRUNCH_NO_BOUNDS_STACK
 	unsigned long *b = __alloc_bounds_stack_space(sizeof (__libcrunch_bounds_t));
 	//*b = __fetch_bounds_inl(ptr, loaded_from, t);
-	__libcrunch_bounds_t tmp = loaded_from ? __fetch_bounds_inl(ptr, loaded_from, t) : __fetch_bounds_ool_to_use(ptr, loaded_from, t);
+	__libcrunch_bounds_t tmp = loaded_from ? __fetch_bounds_inl(ptr, loaded_from, t) : __fetch_bounds_ool_to_use(ptr, ptr, t);
 	__builtin_memcpy(b, &tmp, sizeof (__libcrunch_bounds_t));
 #ifdef LIBCRUNCH_TRACE_BOUNDS_S
 	DECLARE_BOUNDS_TMPS
@@ -1860,7 +1956,7 @@ extern inline void (__attribute__((always_inline,gnu_inline,used)) __fetch_and_p
 	{
 		unsigned long *b = __alloc_bounds_stack_space(sizeof (__libcrunch_bounds_t));
 		//*b = __fetch_bounds_inl(ptr, loaded_from, t);
-		__libcrunch_bounds_t tmp = loaded_from ? __fetch_bounds_inl(ptr, loaded_from, t) : __fetch_bounds_ool_to_use(ptr, loaded_from, t);
+		__libcrunch_bounds_t tmp = loaded_from ? __fetch_bounds_inl(ptr, loaded_from, t) : __fetch_bounds_ool_to_use(ptr, ptr, t);
 		__builtin_memcpy(b, &tmp, sizeof (__libcrunch_bounds_t));
 #ifdef LIBCRUNCH_TRACE_BOUNDS_STACK
 		DECLARE_BOUNDS_TMPS

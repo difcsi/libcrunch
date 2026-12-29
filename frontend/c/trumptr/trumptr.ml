@@ -199,6 +199,11 @@ let mkCheckInstrsForTargetType
       mkCheckInstrs e enclosingFunction testFunVar inlineAssertFun (instrLoc !currentInst) ourCheckArgs uniqtypeS uniqtypeGlobals currentInst
  end
 
+let tsIsUncheckedPointee ts = match ts with
+    TSBase(TVoid([]))
+  | TSBase(TInt((IChar|ISChar|IUChar), [])) -> true
+  | _ -> false
+
 let isGenericPointerType (t : Cil.typ) =
     let ts = Cil.typeSig t
     in
@@ -250,7 +255,7 @@ let rec tIsIndirectedAbstractLvalueTypeRec (t : Cil.typ) =
 let tIsIndirectedAbstractLvalueType (t : Cil.typ) =
     let result = tIsIndirectedAbstractLvalueTypeRec t in
     (if result then
-                (output_string stderr ("type " ^ (typToString t) ^ ", ultimate pointee " ^ (typToString (ultimatePointeeT t)) ^ ", is an indirection of an abstract lvalue type\n");
+                (debug_print 1 ("type " ^ (typToString t) ^ ", ultimate pointee " ^ (typToString (ultimatePointeeT t)) ^ ", is an indirection of an abstract lvalue type\n");
                 result)
             else result)
 
@@ -597,11 +602,12 @@ class trumPtrExprVisitor = fun enclosingFile ->
                              CastE( TPtr(TVoid([]), []), Lval(writtenExp) )), l) ]
              ) else []
              *) 
-            let concreteType = Cil.typeSig (match (Cil.typeOf (Lval(writtenExp))) with 
+            let concreteType = getConcreteType (Cil.typeSig (match (Cil.typeOf (Lval(writtenExp))) with 
                 TPtr(t, _) -> t 
               | _ -> failwith "impossible"
-            )
+            ))
             in
+            if tsIsUncheckedPointee concreteType then [] else
             let resultTmp, instrs
              = mkCheckInstrsForTargetType (Lval(writtenExp)) enclosingFunction enclosingFile 
                  concreteType inlineAssertFun (instrLoc !currentInst) 
@@ -817,10 +823,7 @@ class trumPtrExprVisitor = fun enclosingFile ->
           else (* not multiply-indirected void (or rather, not pointer to loose GPCOT) (or rather: abstract lvalue type mumble) *) begin
           match targetTs with 
             TSPtr(TSFun(_, _, _, _), _) when sloppyFps -> failwith "impossible sloppyFps failure"   
-          | TSPtr(TSBase(TVoid([])), []) (* when tsIsPointer subexTs *) -> DoChildren
-          | TSPtr(TSBase(TInt(IChar, [])), []) (* when tsIsPointer subexTs *) -> DoChildren
-          | TSPtr(TSBase(TInt(ISChar, [])), []) (* when tsIsPointer subexTs *) -> DoChildren
-          | TSPtr(TSBase(TInt(IUChar, [])), []) (* when tsIsPointer subexTs *) -> DoChildren
+          | TSPtr(ptdts, []) when tsIsUncheckedPointee ptdts (* when tsIsPointer subexTs *) -> DoChildren
             (* We could use our own constant folding to detect always-null pointers here. 
                But we just let the compiler do it! It will inline our __is_aU and will
                simplify it down to nothing if the pointer is null. *)

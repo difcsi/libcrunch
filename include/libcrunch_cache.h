@@ -43,6 +43,7 @@ struct __libcrunch_memrange_cache_entry_s
 	const void *range_limit;
 	unsigned period; /* range_base to range_limit must be a multiple of "period" bytes */
 	unsigned offset_to_t; /* at this offset within any period, we have a t */
+	unsigned short depth;
 	/*struct uniqtype * */ unsigned long t;
 } __attribute__((aligned(64)));
 
@@ -363,7 +364,7 @@ extern inline void
 (__attribute__((always_inline,gnu_inline)) __libcrunch_cache_with_type)(
 	struct __libcrunch_memrange_cache *c,
 	const void *range_base, const void *range_limit, unsigned period,
-	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth __attribute__((unused)))
+	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
 	unsigned pos = c->next_victim;
 	struct __libcrunch_memrange_cache_entry_s new_c = {
@@ -371,6 +372,7 @@ extern inline void
 		.range_limit = range_limit,
 		.period = period,
 		.offset_to_t = offset_to_t,
+		.depth = depth,
 		.t = (unsigned long) t
 	};
 	if (!c->max_pos) return;
