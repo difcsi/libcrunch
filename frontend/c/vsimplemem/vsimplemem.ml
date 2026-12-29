@@ -97,7 +97,7 @@ let rec handle_lvalue (lh,lo) =
   | Mem(e) -> 
       begin
         let new_vi = make_temp (typeOf e) in
-        assignment_list := (Set((Var(new_vi),NoOffset),e,!currentLoc)) 
+        assignment_list := (Set((Var(new_vi),NoOffset),e,!currentLoc,!currentLoc)) 
           :: !assignment_list ;
         handle_loffset (Mem(Lval(Var(new_vi),NoOffset)),NoOffset) lo
       end
@@ -134,7 +134,7 @@ and handle_loffset lv lo =
         in 
         output_string stderr ("Made temporary of type " ^ (typToString tempType) 
         ^ " to hold " ^ (expToString newAddrOf) ^ "\n");
-        let newAssignment = Set((Var(tempPtr),NoOffset), newAddrOf ,!currentLoc)
+        let newAssignment = Set((Var(tempPtr),NoOffset), newAddrOf ,!currentLoc,!currentLoc)
         in
         assignment_list := newAssignment :: !assignment_list ;
         (* problem: if `'o' is Index, because the entire lvalue was an array 
@@ -155,11 +155,30 @@ and handle_loffset lv lo =
         handle_loffset derefLval o
 
 (* the transformation is implemented as a Visitor *)
-class vsimpleVisitor = object 
+class vsimpleVisitor = object(self)
   inherit nopCilVisitor
 
   method vfunc fundec = (* we must record the current context *)
     thefunc := Some(fundec) ;
+    DoChildren
+
+  val vlaTypeInstrs : (int, instr list) Hashtbl.t = Hashtbl.create 13
+
+  method vvdec (v: varinfo) : varinfo visitAction =
+    if v.vhasdeclinstruction then SkipChildren else DoChildren
+
+  method vinst inst =
+    (match inst with
+      VarDecl(v, _) ->
+        let instrs = try Hashtbl.find vlaTypeInstrs v.vid
+          with Not_found ->
+            v.vtype <- visitCilType (self :> cilVisitor) v.vtype;
+            let queued = self#unqueueInstr () in
+            Hashtbl.add vlaTypeInstrs v.vid queued;
+            queued
+        in
+        assignment_list := List.rev instrs
+    | _ -> ());
     DoChildren
 
   (* The point of ChangeToChildrenPost is to visit children in bottom-up order, 

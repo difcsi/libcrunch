@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ... or for debugging, use something like
 #!/home/stephen/bin/gdbrun python
 
@@ -9,14 +9,15 @@
 import os, sys, re, subprocess, tempfile
 
 # HACK
+LIBCRUNCH_BASE = os.path.realpath(os.path.dirname(os.path.realpath(__file__)) + "/../../..")
 if "LIBALLOCS" in os.environ:
     liballocs_base = os.path.realpath(os.environ["LIBALLOCS"])
 else:
-    liballocs_base = os.path.realpath(os.path.dirname(sys.argv[0]) + "/../../../../liballocs/")
+    liballocs_base = LIBCRUNCH_BASE + "/contrib/liballocs"
 sys.path.append(liballocs_base + "/tools")
 sys.path.append(liballocs_base + "/tools/lang/c/lib")
 from compilerwrapper import CompilerWrapper
-sys.path.append(os.path.realpath(os.path.dirname(__file__) + "/../lib"))
+sys.path.append(LIBCRUNCH_BASE + "/frontend/c/lib")
 sys.path.append(liballocs_base + "/tools")
 from allocscompilerwrapper import *
 cilly_cmd = liballocs_base + "/tools/lang/c/cil/bin/cilly"
@@ -33,18 +34,18 @@ class CrunchACC(CompilerWrapper):
         for sourceFile in sourceFiles:
             if sourceFile.lang != "c" and not sourceFile.endswith(".c"):
                 allSourceFilesAreC = False
-#            "--load=%s" % (os.path.dirname(sys.argv[0]) + "/../vsimplemem/vsimplemem.cmxs"), "--dovsimpleMem", \
+#            "--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/vsimplemem/vsimplemem.cmxs"), "--dovsimpleMem", \
         
         if len(sourceFiles) > 0 and allSourceFilesAreC:
             # We can only do trumptr, and anything else that involves -include, 
             # if we're compiling only C files.
             includeArgs = [ \
-            "--load=%s" % (os.path.dirname(sys.argv[0]) + "/../../../../liballocs.hg/tools/lang/c/cilallocs/cilallocs.cmxs") \
+            "--load=%s" % (liballocs_base + "/tools/lang/c/cilallocs/cilallocs.cmxs") \
             , \
             ]
-#            "--load=%s" % (os.path.dirname(sys.argv[0]) + "/../vsimpleaddr/vsimpleaddr.cmxs") \
+#            "--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/vsimpleaddr/vsimpleaddr.cmxs") \
 #                , "--dovsimpleAddr" ]
-#            "--load=%s" % (os.path.dirname(sys.argv[0]) + "/../vsimplemem/vsimplemem.cmxs"), "--dovsimpleMem", \
+#            "--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/vsimplemem/vsimplemem.cmxs"), "--dovsimpleMem", \
         else:
             self.debugMsg("No source files, or not all (only %d) are C files\n" % len(sourceFiles))
             includeArgs = []

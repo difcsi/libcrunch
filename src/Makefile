@@ -10,25 +10,36 @@ LIBALLOCS ?= $(realpath $(SRCROOT)/../liballocs)
 # HACK around lazy expansion: something unsets LIBALLOCS later? FIXME
 LIBALLOCS := $(LIBALLOCS)
 LIBDLBIND ?= $(realpath $(SRCROOT)/../libdlbind)
+ALLOCS_OUT := $(LIBALLOCS)/build/opt
+LIBRUNT_OUT := $(LIBRUNT)/build/opt-$(shell uname -m)
+LIBSYSTRAP_A := $(LIBSYSTRAP)/build/$(shell uname -m)/libsystrap.a
+OBJCOPY ?= objcopy
 
-default: libcrunch_preload.so libcrunch_preload.a libcrunch_stubs.so libcrunch_stubs.o \
-    libcrunch_wrappers.o
-
-# for old-style cache behaviour, uncomment this
-# (and make sure the same is done elsewhere... HMM FIXME figure this out better)
-#CFLAGS +=  -DLIBALLOCS_CACHE_LINEAR  -DLIBALLOCS_CACHE_REPLACE_FIFO -DLIBALLOCS_MEMRANGE_CACHE_MAX_SIZE=4
+default: libcrunch_preload.so libcrunch_stubs.so libcrunch_wrappers.o
 
 #CFLAGS += -DLIBCRUNCH_WORDSIZE_BOUNDS 
 # -DLIBCRUNCH_NO_SECONDARY_DERIVE_PATH
-CFLAGS += $(shell cat $(SRCROOT)/frontend/c/lib/bounds-abi | \
+bounds_flags += $(shell cat $(SRCROOT)/frontend/c/lib/bounds-abi | \
   tr -s '[:space:]' ' ')
+$(info Building libcrunch with bounds config: $(bounds_flags))
+CFLAGS += $(bounds_flags)
+# In the name of trying to be generic, the bounds-abi doesn't set
+# the config for trap pointers. Instead it leaves this to the instrumentation.
+# But when building libcrunch we pretend that trap pointers are always active.
+CFLAGS += -DLIBCRUNCH_USING_TRAP_PTRS
 libcrunch_preload.so: LDFLAGS += -Wl,--defsym,__libcrunch_bounds_abi_md5sum=0x$(shell cat $(SRCROOT)/frontend/c/lib/bounds-abi | md5sum | head -c16 )
 
-CFLAGS += -I$(LIBALLOCS)/include -I$(LIBALLOCS)/src -I$(LIBSYSTRAP)/include -I$(LIBRUNT)/include -I$(LIBDLBIND)/include -I$(LIBALLOCS)/contrib/liballocstool/include
+# some of the CIL inline code cares about whether we're in the runtime...
+# in the runtime it's not OK to emit references to uniqtypes, for uniquifying reasons
+CFLAGS += -DIN_LIBCRUNCH
+libcrunch.o: CFLAGS += -DIN_LIBRUNT_DSO
+
+CFLAGS += -I$(LIBALLOCS)/include -I$(LIBALLOCS)/src -I$(LIBSYSTRAP)/include -I$(LIBRUNT)/include -I$(LIBDLBIND)/include -I$(LIBMALLOCHOOKS)/include -I$(LIBALLOCS)/contrib/liballocstool/include
 LDFLAGS += -L$(LIBALLOCS)/lib -L$(LIBALLOCS)/libsystrap -fno-lto
 
 #CFLAGS += -fkeep-inline-functions
 CFLAGS += -std=gnu99 -g -fPIC -I../include
+CFLAGS += -Werror=implicit-function-declaration -Werror=incompatible-pointer-types
 #CFLAGS += -Wall -Wextra -Wno-unused-parameter
 # debugging version
 ifneq ($(DEBUG),)
@@ -62,7 +73,7 @@ LIBUNWIND_LDLIBS :=
 endif
 
 # until binutils bug 13600 is fixed, gold is the linker we need
-LDFLAGS += -Wl,-fuse-ld=gold
+LDFLAGS += -fuse-ld=gold
 
 C_DEPS := $(patsubst %.c,.%.d,$(C_SRC))
 CC_DEPS := $(patsubst %.cc,.%.d,$(CC_SRC))
@@ -85,43 +96,18 @@ endif
 
 # We want to make sure that the libcrunch--liballocs interface is 
 # linked in the fastest possible way.
-libcrunch_preload.so libcrunch_nomemtable_preload.so libcrunch.so: LDFLAGS += $(FINAL_LDFLAGS)
-libcrunch_preload.so libcrunch_nomemtable_preload.so: LDFLAGS += -Wl,--wrap,malloc_usable_size -Wl,--wrap,__notify_copy
-libcrunch_preload.so libcrunch_nomemtable_preload.so libcrunch.so: LDLIBS += -L$(LIBSYSTRAP)/lib -lsystrap -lz -Wl,--no-as-needed -ldl
+libcrunch_preload.so: LDFLAGS += $(FINAL_LDFLAGS)
+libcrunch_preload.so: LDFLAGS += -Wl,--wrap,__notify_copy
+libcrunch_preload.so: LDFLAGS += -Wl,--wrap,memcpy -Wl,--wrap,memmove
 
-vpath dlmalloc.c $(LIBSYSTRAP)/contrib/
-# We put dlmalloc in a library so that --exclude-libs=dlmalloc.a will hide its symbols
-# in our output .so, so that they don't override anything in the rest of the program.
-dlmalloc.a: dlmalloc.o
-	$(AR) r "$@" $^
-dlmalloc.o: CFLAGS += -DHAVE_MORECORE=0 -DUSE_DL_PREFIX -fPIC
-libcrunch_preload.so: dlmalloc.a
-libcrunch_preload.so: LDFLAGS += -Wl,--wrap,dlmalloc -Wl,--wrap,dlcalloc \
--Wl,--wrap,dlfree -Wl,--wrap,dlrealloc -Wl,--wrap,dlmemalign -Wl,--wrap,dlposix_memalign \
--Wl,--whole-archive dlmalloc.a  -Wl,--no-whole-archive \
- -Wl,--defsym,__private_malloc=__wrap_dlmalloc \
- -Wl,--defsym,__private_calloc=__wrap_dlcalloc \
- -Wl,--defsym,__private_free=__wrap_dlfree \
- -Wl,--defsym,__private_realloc=__wrap_dlrealloc \
- -Wl,--defsym,__private_memalign=__wrap_dlmemalign \
- -Wl,--defsym,__private_posix_memalign=__wrap_dlposix_memalign \
- -Wl,--exclude-libs=dlmalloc.a \
+# --exclude-libs hides the private malloc's symbols in our output .so,
+# so that they don't override anything in the rest of the program.
+comma := ,
+libcrunch_preload.so: LDFLAGS += $(foreach s, \
+  dlmalloc dlcalloc dlfree dlrealloc dlmemalign dlposix_memalign dlmalloc_usable_size,\
+-Wl$(comma)--wrap$(comma)$(s) -Wl$(comma)--wrap$(comma)nommap_$(s))
+libcrunch_preload.so libcrunch_stubs.so: LDFLAGS += -Wl,--exclude-libs=dlmalloc.a:libsystrap.a \
  -Bsymbolic # important for _etext in preload hooks
-# -Wl,--wrap,__liballocs_nudge_mmap \
-
-# FIXME: all this guff is because librunt is logically incomplete.
-# Can we package it into some kind of librunt.lds linker script
-# that pulls in the library but also sets up all this other stuff?
-libcrunch_stubs.so: LDFLAGS += -Wl,--whole-archive dlmalloc.a  -Wl,--no-whole-archive \
- -Wl,--defsym,__private_malloc=dlmalloc \
- -Wl,--defsym,__private_calloc=dlcalloc \
- -Wl,--defsym,__private_free=dlfree \
- -Wl,--defsym,__private_realloc=dlrealloc \
- -Wl,--defsym,__private_memalign=dlmemalign \
- -Wl,--defsym,__private_posix_memalign=dlposix_memalign \
- -Wl,--exclude-libs=dlmalloc.a \
- -Bsymbolic # important for _etext in preload hooks
-# + see the giant __private_strdup hack in liballocs/src/dummyweaks.c
 
 ## Direct copy paste s/allocs/crunch/g from liballocs/src/Makefile
 RUNT_LDFLAGS := -Wl,--wrap,__runt_files_notify_load \
@@ -134,14 +120,9 @@ RUNT_LDFLAGS := -Wl,--wrap,__runt_files_notify_load \
 # ... though with a behaviour that makes no sense: librunt still calls itself rather
 # than its wrapper __static_file_allocator notify_load.
 libcrunch_preload.so: LDFLAGS += $(RUNT_LDFLAGS) -Wl,-O0
-libcrunch_preload.so: LDLIBS +=  -Wl,--whole-archive $(LIBRUNT)/lib/librunt_preload.a -Wl,--no-whole-archive
-# dependency for make
-libcrunch_preload.so: $(LIBRUNT)/lib/librunt_preload.a
 # NOTE that libcrunch_stubs.so is a little different: it doesn't need to wrap anything
 # in librunt (because it doesn't contain a full liballocs), so just link it as a normal archive.
 # BUT we need to sew up the wrappable seam in librunt.
-libcrunch_stubs.so: $(LIBRUNT)/lib/librunt.a
-libcrunch_stubs.so: LDLIBS += $(LIBRUNT)/lib/librunt.a
 libcrunch_stubs.so: LDFLAGS += -Wl,--defsym,__wrap___runt_files_notify_load=__runt_files_notify_load \
 -Wl,--defsym,__wrap___runt_files_notify_unload=__runt_files_notify_unload \
 -Wl,--defsym,__wrap___runt_files_metadata_by_addr=__runt_files_metadata_by_addr \
@@ -158,39 +139,26 @@ libcrunch_stubs.so: LDFLAGS += -Wl,--defsym,__wrap___runt_files_notify_load=__ru
 # BUT since they're generated per-build from the LIBCRUNCH_ALLOC_FNS content, this doesn't work --
 # stick with stubs!
 
-libcrunch_preload.so libcrunch_stubs.so: LDFLAGS += -L$(LIBDLBIND)/lib
-libcrunch_preload.so: LDFLAGS += $(LIBALLOCS)/lib/liballocs_preload.a
-libcrunch_preload.so libcrunch_stubs.so: LDLIBS += $(LIBUNWIND_LDLIBS) -ldlbind -ldl
-libcrunch_preload.so: libcrunch.o $(LIBALLOCS)/lib/liballocs_preload.a $(LIBDLBIND)/lib/libdlbind.a $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBSYSTRAP)/lib/libsystrap.a
-	$(CC) $(CFLAGS) -shared -o "$@" $(filter-out dlmalloc.a,$(filter-out %librunt_preload.a,$(filter-out %libdlbind.a,$(filter-out %allocs_preload.a,$+)))) \
-$(LDFLAGS) \
--Wl,--no-whole-archive -Wl,-Bdynamic \
-$(LDLIBS)
-#-Wl,--wrap,__liballocs_nudge_mmap \
+liballocs_cache.o: $(ALLOCS_OUT)/cache.o
+	$(OBJCOPY) --redefine-sym __liballocs_uncache_all=__real___liballocs_uncache_all "$<" "$@"
+liballocs_preload_renamed.a: $(ALLOCS_OUT)/liballocs_preload.a liballocs_cache.o
+	cp "$<" "$@" && $(AR) d "$@" cache.o && $(AR) r "$@" liballocs_cache.o || (rm -f "$@"; false)
 
-libcrunch_preload.a: libcrunch.o $(LIBALLOCS)/lib/liballocs_preload.a
-	$(AR) r "$@" $+
-
-libdumpsmaps.so: libdumpsmaps.o
-	$(CC) $(CFLAGS) -shared -o "$@" $(filter-out %hooks.a,$^) $(LDFLAGS) 
-
-libcrunch_nomemtable_preload.so: libcrunch_nomemtable.o dummy_thread_locals.o
-	$(CC) $(CFLAGS) -shared -o "$@" $(filter-out %hooks.a,$^) $(LDFLAGS) -ldl $(LIBUNWIND_LDLIBS)
-
-# this version lacks preload stuff
-libcrunch.so: libcrunch.o $(LIBALLOCS)/lib/liballocs.a
-	$(CC) $(CFLAGS) -shared -o "$@" $^ $(LDFLAGS) -ldl $(LIBUNWIND_LDLIBS) -Wl,-Bdynamic
+PRELOAD_WHOLE_ARCHIVES := liballocs_preload_renamed.a $(ALLOCS_OUT)/dlmalloc.a $(LIBRUNT_OUT)/librunt_preload.a
+libcrunch_preload.so libcrunch_stubs.so: LDLIBS += -lz -Wl,--no-as-needed -ldl $(LIBUNWIND_LDLIBS) -lpthread
+libcrunch_preload.so: libcrunch.o cache.o copy.o placement.o threads.o $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBALLOCS)/src/private-malloc-wrapped.lds \
+  $(PRELOAD_WHOLE_ARCHIVES) $(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A)
+	$(CC) $(CFLAGS) -shared -o "$@" $(filter %.o %.lds,$+) $(LDFLAGS) \
+-Wl,--whole-archive $(PRELOAD_WHOLE_ARCHIVES) -Wl,--no-whole-archive \
+$(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A) $(LDLIBS)
 
 stubs.o: CFLAGS += -fPIC 
 
-libcrunch_nomemtable.o: libcrunch.c
-	$(CC) $(CFLAGS) -DNO_MEMTABLE -c -o "$@" $+
-
-libcrunch_stubs.so: stubs.o shadow.o $(LIBALLOCS)/lib/liballocs_dummyweaks.o $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBSYSTRAP)/lib/libsystrap.a
-	$(CC) $(CFLAGS) -Wl,-Map,$@.map -shared -o "$@" $(filter-out %librunt_preload.a,$+) $(LDFLAGS) $(LDLIBS) -lz -Wl,--wrap,__liballocs_nudge_mmap -ldlbind
-
-libcrunch_stubs.o: stubs.o shadow.o $(LIBALLOCS)/lib/liballocs_dummyweaks.o $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBSYSTRAP)/lib/libsystrap.a
-	$(LD) -r -o "$@" $+ --wrap __liballocs_nudge_mmap
+libcrunch_stubs.so: stubs.o shadow.o threads.o $(ALLOCS_OUT)/dummyweaks.o $(LIBALLOCS)/lib/liballocs_systrap.o $(LIBALLOCS)/src/private-malloc-plain.lds \
+  $(ALLOCS_OUT)/dlmalloc.a $(LIBRUNT_OUT)/librunt.a $(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A)
+	$(CC) $(CFLAGS) -shared -o "$@" $(filter %.o %.lds,$+) $(LDFLAGS) -Wl,--wrap,__liballocs_nudge_mmap \
+-Wl,--whole-archive $(ALLOCS_OUT)/dlmalloc.a -Wl,--no-whole-archive \
+$(LIBDLBIND)/lib/libdlbind.a $(LIBSYSTRAP_A) $(LIBRUNT_OUT)/librunt.a $(LDLIBS)
 
 libcrunch_wrappers.o: softbound-libc-wrappers.c
 	$(CC)  -o "$@" $(CFLAGS) -c "$<"
@@ -198,4 +166,4 @@ libcrunch_wrappers.o: softbound-libc-wrappers.c
 # have to preload the hooks yourself if you want them to hook!
 
 clean: 
-	rm -f *.o *.so .*.d
+	rm -f *.o *.so *.a .*.d

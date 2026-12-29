@@ -11,7 +11,7 @@ UNIQTYPES_BASE ?= /usr/lib/allocsites
 ALLOCSITES_BASE ?= /usr/lib/allocsites
 srcroot := $(realpath $(dir $(THIS_MAKEFILE))/..)
 -include $(srcroot)/config.mk
-LIBALLOCS ?= $(realpath $(srcroot)/../liballocs)
+LIBALLOCS ?= $(srcroot)/contrib/liballocs
 LIBALLOCS_BASE ?= $(LIBALLOCS)
 # FIXME: eliminate the _BASE
 #$(info LIBALLOCS is $(LIBALLOCS))
@@ -20,6 +20,8 @@ export UNIQTYPES_BASE
 export ALLOCSITES_BASE
 export LIBALLOCS
 export LIBALLOCS_BASE
+export META_BASE ?= $(srcroot)/build/meta
+$(shell mkdir -p "$(META_BASE)")
 
 export LIBCRUNCH := $(realpath $(dir $(THIS_MAKEFILE))/..)
 export LIBCRUNCH_BASE := $(LIBCRUNCH)
@@ -60,11 +62,11 @@ frontends = c #cilpp #clang #c++
 configs = default b Sb tb x # Pb mb Mb tb Tb sb
 ifeq ($(FRONTEND)$(CONFIG),)
 checkalltests:
-	@for f in $(frontends); do \
+	@ret=0; for f in $(frontends); do \
 		for c in $(configs); do \
-			$(MAKE) --no-print-directory FRONTEND=$$f CONFIG=$$c checkalltests || break 2; \
+			$(MAKE) --no-print-directory FRONTEND=$$f CONFIG=$$c checkalltests || ret=1; \
 		done; \
-	done
+	done; exit $$ret
 else
 FRONTEND ?= c
 CONFIG ?= default
@@ -157,9 +159,20 @@ checkalltests: $(patsubst %,checkrun-%,$(fccases))
 .PRECIOUS: $(patsubst %,%/$(FRONTEND)+$(CONFIG)/check-stamp,$(fccases))
 
 # List of everything which, if changed, should prompt re-running tests.
-RERUN_TESTS_ON_CHANGE := $(LIBCRUNCH) $(shell find $(dir $(THIS_MAKEFILE))/../frontend | grep '\.cmxs$$' )
+RERUN_TESTS_ON_CHANGE := $(sort $(LIBCRUNCH) $(shell find $(dir $(THIS_MAKEFILE))/../frontend | grep '\.cmxs$$' ) \
+	$(srcroot)/lib/libcrunch_stubs.so \
+	$(wildcard $(srcroot)/include/*.h $(srcroot)/frontend/$(FRONTEND)/bin/* $(srcroot)/frontend/$(FRONTEND)/lib/bounds-*) \
+	$(LIBALLOCS)/lib/liballocs_preload.so $(LIBALLOCS)/lib/allocsld.so $(XWRAP_LDPLUGIN) \
+	$(foreach p,cilallocs dumpallocs monalloca,$(LIBALLOCS)/tools/lang/c/$(p)/$(p).cmxs) \
+	$(wildcard $(LIBALLOCS)/include/*.h $(LIBALLOCS)/lib/*.o $(LIBALLOCSTOOL)/include/*.h \
+		$(LIBRUNT)/include/*.h $(LIBMALLOCHOOKS)/include/*.h $(LIBMALLOCHOOKS)/src/*.c) \
+	$(shell find $(LIBALLOCS)/tools -type f ! -name '*.o' ! -name '*.pyc') \
+	$(shell find $(LIBALLOCSTOOL) -type f -name '*.so.*') \
+	$(shell find -L $(LIBALLOCS)/contrib/cil/_build/install/default/bin -type f))
+$(RERUN_TESTS_ON_CHANGE):
+	@echo "missing: $@" 1>&2; false
 
-NLINES := 30
+NLINES := 32
 
 # Some cases are expected to fail, i.e. generate libcrunch "check failed" stats.
 # Note that bounds errors never do this. HMM. Soon, type errors might not either.
@@ -209,7 +222,8 @@ abort-%/$(FRONTEND)+$(CONFIG)/check-stamp: $(RERUN_TESTS_ON_CHANGE)
 	@echo "frontend $(FRONTEND), config $(CONFIG), expected-fail case is abort-$*" && \
 	out=$$( echo -n "fout is " 1>&2; mktemp | tee /dev/stderr ) && \
 	err=$$( echo -n "ferr is " 1>&2; mktemp | tee /dev/stderr ) && \
-	if $(MAKE) cleanrun-abort-$* 1>$$out 2>$$err; then false; else touch "$@"; fi
+	$(MAKE) cleanbuild-abort-$* 1>$$out 2>$$err || { tail -n$(NLINES) $$err; false; } && \
+	if $(MAKE) run-abort-$* 1>$$out 2>$$err; then false; else touch "$@"; fi
 
 # Some cases are expected to succeed without liballocs being involved.
 checkrun-noquery-%: noquery-%/$(FRONTEND)+$(CONFIG)/check-stamp

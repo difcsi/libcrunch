@@ -1,3 +1,4 @@
 [submodule "contrib/liballocs"]
 	path = contrib/liballocs
-	url = https://github.com/stephenrkell/liballocs.git
+	url = https://github.com/difcsi/liballocs.git
+	branch = libcrunch-pin

@@ -7,7 +7,8 @@
 _Bool __libcrunch_is_initialized = 1;
 extern _Bool our_init_flag __attribute__((visibility("hidden"),alias("__libcrunch_is_initialized")));
 
-struct __liballocs_memrange_cache __libcrunch_fake_bounds_cache; // all zeroes
+struct __libcrunch_memrange_cache __libcrunch_ool_cache; // all zeroes
+struct __libcrunch_memrange_cache __libcrunch_fake_bounds_cache; // all zeroes
 
 int __libcrunch_debug_level __attribute__((weak));
 
@@ -25,14 +26,7 @@ unsigned long int __libcrunch_ptr_derivations = 0;
 unsigned long int __libcrunch_ptr_derefs = 0;
 unsigned long int __libcrunch_ptr_stores = 0;
 
-void **__libcrunch_bounds_bases_region_00;
-void **__libcrunch_bounds_bases_region_2a;
-void **__libcrunch_bounds_bases_region_7a;
-unsigned long *__libcrunch_bounds_sizes_region_00;
-unsigned long *__libcrunch_bounds_sizes_region_2a;
-unsigned long *__libcrunch_bounds_sizes_region_7a;
-
-static void print_exit_summary(void)
+static void print_libcrunch_exit_summary(void)
 {
 	if (__libcrunch_ptr_derefs == 0
 		&& !getenv("LIBCRUNCH_ALWAYS_PRINT_EXIT_SUMMARY")) return;
@@ -70,7 +64,7 @@ static void init(void)
 	if (!libcrunch_is_loaded)
 	{
 		__liballocs_systrap_init();
-		atexit(print_exit_summary);
+		atexit(print_libcrunch_exit_summary);
 	}
 }
 
@@ -108,7 +102,7 @@ int __named_a_internal(const void *obj, const void *r)
 
 int __check_args_internal(const void *obj, int nargs, ...)
 {
-	return 1;
+	return 0;
 }
 
 int __is_a_function_refining_internal(const void *obj, const void *r)
@@ -146,6 +140,20 @@ __libcrunch_bounds_t __fetch_bounds_ool(const void *ptr, const void *derived_ptr
 	return __libcrunch_max_bounds(ptr);
 }
 
+__libcrunch_bounds_t __fetch_bounds_of_last_array(const void *array, const void *container, unsigned long size)
+{
+	return __libcrunch_max_bounds(array);
+}
+
+__libcrunch_bounds_t __fetch_bounds_ool_after_cast(const void *ptr, struct uniqtype *t)
+{
+	return __libcrunch_max_bounds(ptr);
+}
+__libcrunch_bounds_t __fetch_bounds_after_one_past_cast(const void **p_ptr, struct uniqtype *t)
+{
+	*p_ptr = (const void *) __libcrunch_detrap(*p_ptr);
+	return __libcrunch_max_bounds(*p_ptr);
+}
 __libcrunch_bounds_t __fetch_bounds_ool_via_dladdr(const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
 	return __libcrunch_max_bounds(ptr);

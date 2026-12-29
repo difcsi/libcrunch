@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ... or for debugging, use something like
 #!/home/stephen/bin/gdbrun python
 
@@ -6,14 +6,15 @@
 import os, sys, re, subprocess, tempfile
 
 # HACK
+LIBCRUNCH_BASE = os.path.realpath(os.path.dirname(os.path.realpath(__file__)) + "/../../..")
 if "LIBALLOCS" in os.environ:
     liballocs_base = os.path.realpath(os.environ["LIBALLOCS"])
 else:
-    liballocs_base = os.path.realpath(os.path.dirname(sys.argv[0]) + "/../../../../liballocs/")
+    liballocs_base = LIBCRUNCH_BASE + "/contrib/liballocs"
 sys.path.append(liballocs_base + "/tools")
 sys.path.append(liballocs_base + "/tools/lang/c/lib")
 from allocscc import AllocsCC
-sys.path.append(os.path.realpath(os.path.dirname(__file__) + "/../lib"))
+sys.path.append(LIBCRUNCH_BASE + "/frontend/c/lib")
 from crunchcc import CrunchCC
 
 class CrunchBCC(CrunchCC):
@@ -30,7 +31,7 @@ class CrunchBCC(CrunchCC):
         to_return = []
         letter = self.getBoundsConfigLetter()
         self.debugMsg("Bounds config: " + letter + "\n")
-        libpath = os.path.dirname(__file__) + "/../lib/"
+        libpath = LIBCRUNCH_BASE + "/frontend/c/lib/"
         filename = libpath + "bounds-config-" + letter
         try:
             with open(filename, 'r') as f:
@@ -39,33 +40,34 @@ class CrunchBCC(CrunchCC):
                 to_return += [l.strip() for l in f]
             with open(libpath + "bounds-warnings") as f:
                 to_return += [l.strip() for l in f]
-        except IOError, e:
+        except IOError as e:
             sys.stderr.write("Error: no bounds config file: " + filename + "\n")
             exit(2)
         self.debugMsg("Defines are: " + str(to_return) + "\n")
         return to_return
     
-    def doPostLinkMetadataBuild(self, outputFile):
+    def doPostLinkMetadataBuild(self, outputFile, stripRelocs):
         # SoftBound doesn't need metadata (er, hopefully)
         return 0 if "-DLIBCRUNCH_NO_POINTER_TYPE_INFO" in self.getDefines() else \
-            CrunchCC.doPostLinkMetadataBuild(self, outputFile)
+            CrunchCC.doPostLinkMetadataBuild(self, outputFile, stripRelocs)
 
     def getStubGenCompileArgs(self):
         # We have to include the CIL inlines with the appropriate flags
         # and then define the init, fini and argwise hooks
         # so that they do the shadow bounds stack stuff
-        return ["-include", self.getLibAllocsBaseDir() + "/include/uniqtype.h"] \
+        return CrunchCC.getStubGenCompileArgs(self) \
             + self.getDefines() \
-            + ["-include", \
-                os.path.dirname(__file__) + "/../../../include/libcrunch_cil_inlines.h"] \
+            + ["-include", self.getLibAllocsBaseDir() + "/contrib/liballocstool/include/uniqtype-defs.h", \
+                "-include", \
+                LIBCRUNCH_BASE + "/include/libcrunch_cil_inlines.h"] \
             + (["-include", \
-                os.path.dirname(__file__) + "/../../../include/stubgen_softbound.h"] \
+                LIBCRUNCH_BASE + "/include/stubgen_softbound.h"] \
                 if "-DLIBCRUNCH_NO_POINTER_TYPE_INFO" in self.getDefines() else [])
     
     # this one is for a final link
     def getExtraLinkArgs(self):
-        return [os.path.dirname(__file__) + "/../../../lib/libcrunch_wrappers.o", \
-                "-Wl,@" + os.path.dirname(__file__) + "/../../../lib/wrap.ldopts"] \
+        return [LIBCRUNCH_BASE + "/lib/libcrunch_wrappers.o", \
+                "-Wl,@" + LIBCRUNCH_BASE + "/lib/wrap.ldopts"] \
                 if "-DLIBCRUNCH_NO_POINTER_TYPE_INFO" in self.getDefines() else []
     
     # this one is for the *.linked.o big-object link step
@@ -73,44 +75,28 @@ class CrunchBCC(CrunchCC):
         return []
 
     def getCillyArgs(self, sourceFiles):
-        # PROBLEM: we only want to -include if we're compiling a C file. 
-        # Note that normally cilly will figure out when we're compiling
-        # a .S file, say, and only pass options that are relevant. But
-        # it would be asking too much in this case. 
-        
-        allSourceFilesAreC = True
-        for sourceFile in sourceFiles:
-            if sourceFile.lang != "c" and not sourceFile.endswith(".c"):
-                allSourceFilesAreC = False
-        
+        if self.onlyPreprocessing():
+            return AllocsCC.getCillyArgs(self, sourceFiles)
         includeArgs = []
         defines = self.getDefines()
 
-        if len(sourceFiles) > 0 and allSourceFilesAreC:
+        if len(sourceFiles) > 0 and self.areAllSourceFilesC(sourceFiles):
             # We can only do trumptr, and anything else that involves -include, 
             # if we're compiling only C files.
             # temporary HACK to strip line numbers after preprocess
             #"--commPrintLn",
             includeArgs = [ \
-            "-include", self.getLibAllocsBaseDir() + "/include/uniqtype-defs.h", \
-            "-include", \
-                os.path.dirname(__file__) + "/../../../include/libcrunch_cil_inlines.h", \
-            "--load=%s" % (os.path.dirname(sys.argv[0]) + "/../ptrintarith/ptrintarith.cmxs"), "--doptrintarith", \
-            "--load=%s" % (os.path.dirname(sys.argv[0]) + "/../crunchbound/crunchbound.cmxs"), "--docrunchbound", \
+            "--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/ptrintarith/ptrintarith.cmxs"), "--doptrintarith", \
+            "--load=%s" % (LIBCRUNCH_BASE + "/frontend/c/crunchbound/crunchbound.cmxs"), "--docrunchbound", \
             ] + (["--void-ptr-has-bounds"] if "-DLIBCRUNCH_VOID_POINTERS_HAVE_BOUNDS" in defines else []) \
               + (["--no-object-type-info"] if "-DLIBCRUNCH_NO_POINTER_TYPE_INFO" in defines else []) \
               + (["--skip-secondary-split"] if "-DLIBCRUNCH_NO_SPLIT_PATH" in defines else [])
         else:
             self.debugMsg("No source files, or not all (only %d) are C files\n" % len(sourceFiles))
+            self.warnOfUncheckedFiles(sourceFiles)
         
         return AllocsCC.getCillyArgs(self, sourceFiles) + \
-            ["--keepunused"] \
-            + defines + includeArgs + \
-            ["-Wno-unused-variable", "-Wno-unused-label"]
-            # We need the above -Wno-unused-... because CIL creates
-            # some unused stuff (unavoidably, I believe) which will
-            # make compilation done with -Werror barf if we don't
-            # silence them.
+            defines + includeArgs
 
 if __name__ == '__main__':
     wrapper = CrunchBCC()

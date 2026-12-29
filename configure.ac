@@ -1,4 +1,3 @@
-AC_CONFIG_MACRO_DIR([m4])
 AC_PREREQ([2.69])
 AC_INIT([libcrunch], [0.1], [srk31@cl.cam.ac.uk])
 AC_CONFIG_SRCDIR([src/libcrunch.c])
@@ -74,7 +73,7 @@ AC_ARG_WITH([libsystrap],
                         AC_MSG_ERROR(--with-libsystrap expected directory name)
                 fi
             ],
-            [ac_libsystrap=${LIBSYSTRAP:-$(realpath $srcdir)/contrib/liballocs/contrib/libsystrap]})
+            [ac_libsystrap=${LIBSYSTRAP:-$ac_liballocs/contrib/libsystrap]})
 AC_ARG_WITH([librunt],
             [AS_HELP_STRING([--with-librunt=DIR],
               [where to find librunt (headers and source)])],
@@ -86,7 +85,7 @@ AC_ARG_WITH([librunt],
                         AC_MSG_ERROR(--with-librunt expected directory name)
                 fi
             ],
-            [ac_librunt=${LIBRUNT:-$(realpath $srcdir)/contrib/liballocs/contrib/libsystrap/contrib/librunt]})
+            [ac_librunt=${LIBRUNT:-$ac_liballocs/contrib/libsystrap/contrib/librunt]})
 AC_ARG_WITH([libdlbind],
             [AS_HELP_STRING([--with-libdlbind=DIR],
               [where to find libdlbind (headers, source)])],
@@ -98,7 +97,31 @@ AC_ARG_WITH([libdlbind],
                         AC_MSG_ERROR(--with-libdlbind expected directory name)
                 fi
             ],
-            [ac_libdlbind=${LIBDLBIND:-$(realpath $srcdir)/contrib/liballocs/contrib/libdlbind]})
+            [ac_libdlbind=${LIBDLBIND:-$ac_liballocs/contrib/libdlbind]})
+AC_ARG_WITH([libmallochooks],
+            [AS_HELP_STRING([--with-libmallochooks=DIR],
+              [where to find libmallochooks (headers and source)])],
+            [
+                if test -d "$withval"
+                then
+                        ac_libmallochooks="$withval"
+                else
+                        AC_MSG_ERROR(--with-libmallochooks expected directory name)
+                fi
+            ],
+            [ac_libmallochooks=${LIBMALLOCHOOKS:-$ac_liballocs/contrib/libmallochooks]})
+AC_ARG_WITH([liballocstool],
+            [AS_HELP_STRING([--with-liballocstool=DIR],
+              [where to find liballocstool (headers and libraries)])],
+            [
+                if test -d "$withval"
+                then
+                        ac_liballocstool="$withval"
+                else
+                        AC_MSG_ERROR(--with-liballocstool expected directory name)
+                fi
+            ],
+            [ac_liballocstool=${LIBALLOCSTOOL:-$ac_liballocs/contrib/liballocstool]})
 AC_ARG_WITH([toolsub],
             [AS_HELP_STRING([--with-toolsub=DIR],
               [where to find toolsub (pre-built source tree)])],
@@ -110,7 +133,7 @@ AC_ARG_WITH([toolsub],
                         AC_MSG_ERROR(--with-toolsub expected directory name)
                 fi
             ],
-            [ac_toolsub=${TOOLSUB:-$(realpath $srcdir)/contrib/liballocs/contrib/toolsub]})
+            [ac_toolsub=${TOOLSUB:-$ac_liballocs/contrib/toolsub]})
 AC_ARG_WITH([elftin],
             [AS_HELP_STRING([--with-elftin=DIR],
               [where to find elftin (pre-built source tree)])],
@@ -122,19 +145,19 @@ AC_ARG_WITH([elftin],
                         AC_MSG_ERROR(--with-elftin expected directory name)
                 fi
             ],
-            [ac_elftin=${ELFTIN:-$(realpath $srcdir)/contrib/liballocs/contrib/elftin]})
-AC_ARG_WITH([cil-install],
-            [AS_HELP_STRING([--with-cil-install=DIR],
-              [where to find CIL libraries (cil/cil.cmxa)])],
+            [ac_elftin=${ELFTIN:-$ac_liballocs/contrib/elftin]})
+AC_ARG_WITH([cil-libdir],
+            [AS_HELP_STRING([--with-cil-libdir=DIR],
+              [where to find CIL libraries (goblintCil.cmxa)])],
             [
                 if test -d "$withval"
                 then
-                        ac_cil_install="$withval"
+                        ac_cil_libdir="$withval"
                 else
-                        AC_MSG_ERROR(--with-cil-install expected directory name)
+                        AC_MSG_ERROR(--with-cil-libdir expected directory name)
                 fi
             ],
-            [ac_cil_install=${CIL_INSTALL:-$(realpath $srcdir)/contrib/liballocs/contrib/cil/lib]})
+            [ac_cil_libdir=${CIL_LIBDIR:-$ac_liballocs/contrib/cil/_build/install/default/lib/goblint-cil]})
 
 
 # things on the left will be substituted, if @-surrounded, by the right, in .in files
@@ -142,9 +165,11 @@ AC_SUBST([liballocs], [$ac_liballocs])
 AC_SUBST([librunt], [$ac_librunt])
 AC_SUBST([libsystrap], [$ac_libsystrap])
 AC_SUBST([libdlbind], [$ac_libdlbind])
+AC_SUBST([libmallochooks], [$ac_libmallochooks])
+AC_SUBST([liballocstool], [$ac_liballocstool])
 AC_SUBST([toolsub], [$ac_toolsub])
 AC_SUBST([elftin], [$ac_elftin])
-AC_SUBST([cil_install], [$ac_cil_install])
+AC_SUBST([cil_libdir], [$ac_cil_libdir])
 
 AM_CONDITIONAL(DEBUG, [test "x$enable_debug" = "xyes"])
 AM_CONDITIONAL(USE_FAKE_LIBUNWIND, [test "x$enable_fake_libunwind" = "xyes"])

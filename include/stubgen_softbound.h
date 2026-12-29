@@ -11,7 +11,7 @@
   unsigned long *saved_bsp = __bounds_sp; \
 
 #define round_down_size(sz, round_to) \
-    ((round_to) * ((sz) / (round_to)))
+    ((round_to) ? (round_to) * ((sz) / (round_to)) : 0)
 extern unsigned long __liballocs_get_alloc_size(const void *obj);
 /* It's wrong to use the size_arg, because e.g. for calloc-alikes, 
  * that doesn't tell us how *many* of the object are being created.
@@ -21,8 +21,8 @@ extern unsigned long __liballocs_get_alloc_size(const void *obj);
   __bounds_sp = saved_bsp; \
   unsigned long result_sz = __liballocs_get_alloc_size(real_retval); \
   unsigned long result_sz_rounded = round_down_size(result_sz, size_arg_ ## name); \
-  __libcrunch_bounds_t result_bounds = __make_bounds(real_retval, \
-      (char*) real_retval + result_sz_rounded ); \
+  __libcrunch_bounds_t result_bounds = __make_bounds((unsigned long) real_retval, \
+      (unsigned long) real_retval + result_sz_rounded ); \
   __push_local_result_bounds(__caller_is_inst, result_bounds);
 
 #define do_ret_z(name) \

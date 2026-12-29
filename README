@@ -35,61 +35,43 @@ assistance (various kinds of tagged memory that are springing up) and
 also speculative/dynamic optimisations. Again, nothing concrete yet (but
 feel free to ask).
 
-All this is built on top of my other project, liballocs, which you
-should build (and probably understand) first. In a nutshell, liballocs
+All this is built on top of my other project, liballocs, which is a
+submodule here and is built first. In a nutshell, liballocs
 provides the type information and other dynamic run-time services; its
 goal is "Smalltalk-style dynamism for Unix processes".
 
-Building is non-trivial... but you can do it! Overall, the build looks
-something like this.
+Install the packages that contrib/liballocs/README.md lists (you also
+need OCaml, with the packages of its contrib/cil). Then:
 
-$ git clone https://github.com/stephenrkell/liballocs.git
-$ cat liballocs/README
-(and follow those instructions, then...)
-$ export LIBALLOCS=`pwd`/liballocs
-$ git clone https://github.com/stephenrkell/libcrunch.git
+$ git clone https://github.com/difcsi/libcrunch.git
 $ cd libcrunch
-$ make -jn                    # for your favourite n
-$ make -C test                # if this succeeds, be amazed
+$ git submodule update --init --recursive --jobs 8
+$ make -C contrib -jn         # for your favourite n
+$ autoreconf -fi && ./configure
+$ make -jn
+$ make -C test -k             # some cases are known to fail, see below
+$ export META_BASE=$HOME/libcrunch-meta  # any directory of yours
 $ frontend/c/bin/crunchcc -o hello /path/to/hello.c  # your code here
 $ LD_PRELOAD=`pwd`/lib/libcrunch_preload.so ./hello  # marvel!
 
-Tips for non-Debian or non-jessie users:
+META_BASE is where the compiler wrappers put the type information of
+your program, and where the program looks for it, so it must be the same
+when you run the program as when you built it. The default,
+/usr/lib/meta, can usually be written only by root. If the wrapper can't
+write there, it says so and fails, but still leaves a program behind,
+which runs, but finds no types to check against.
 
-- You must have Dave Anderson's (ex-SGI) libdwarf, not elfutils's
-  (libdw1) version. The libdwarfpp build will, by default, look for its
-  dwarf.h and libdwarf.h in /usr/include.  If this libdwarf's headers
-  are not in /usr/include (some distros put them in
-  /usr/include/libdwarf instead), set LIBDWARFPP_CONFIGURE_FLAGS to
-  "--with-libdwarf-includes=/path/to/includes" so that liballocs's
-  contrib build process will configure libdwarfpp appropriately.
+The tests run in five configurations, one per compiler wrapper. These
+cases are known to fail, so "make -C test" always ends with an error:
 
-- Some problems have been reported with gcc 5.x and later. See gcc bug
-  78407. For now the recommended gcc is the 4.9 series, although 7.2.x
-  fixes that bug and seems to work. Bug reports for build errors
-  occurring on other versions are welcome.
+- default (crunchcc): lazy-typing and specialize-types, because of a bug
+in liballocs
 
-- Be careful of build skew with libelf. Again, there are two versions:
-  libelf0 and libelf1. It doesn't much matter which you use, but you
-  should use the same at all times.
+- b, x, tb and Sb (crunchbcc, crunchxcc, crunchtbcc, crunchSbcc):
+bounds-arrarr, which overflows an array of its own
 
-- On *BSD: you must first install g++, and build boost 1.55 from source
-  using it. Add the relevant prefix to CFLAGS, CXXFLAGS and LDFLAGS.
-  This is for library/symbol reasons not compiler reasons: mixing
-  libstdc++ and libc++ in one process doesn't work, and libc++fileno
-  doesn't work with libc++ at present (relevant feature request: a
-  fileno() overload for ofstream/ifstream objects). Note that currently,
-  the liballocs runtime doesn't build or run on the BSDs; however, the
-  tools should do.
-
-- Changes with cxxabi: again, build skew with these can be problematic,
-  especially if you're relying on a system-supplied build of some C++
-  library such as libboost* -- since it needn't be built using the same
-  ABI that your currently-installed C++ compiler is using. If you get
-  link errors with C++ symbol names, chances are you have a mismatch of
-  ABI. This is another reason to use g++ 4.9.x for everything (including
-  your own build of boost, as appropriate), since it predates the new
-  cxxabi.
+One more, noquery-bounds-viacache in b, is switched off. Any other
+failure is a bug, or something missing on your machine.
 
 
 Liballocs models programs during execution in terms of /typed

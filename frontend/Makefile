@@ -1,4 +1,4 @@
-default: c cilpp
+default: c
 
 .PHONY: c
 c:
