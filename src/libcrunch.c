@@ -23,6 +23,7 @@
 #include <libunwind.h>
 #endif
 #include <errno.h>
+#include <pthread.h>
 #include "relf.h"
 #include "instr.h"
 #include "libcrunch.h"
@@ -188,6 +189,7 @@ void __libcrunch_main_init(void)
 {
 	assert(!done_init);
 	done_init = 1;
+	__libcrunch_ensure_bounds_stack();
 }
 
 /* counters */
@@ -219,6 +221,27 @@ static void report_repeat_failure_summary(void);
 static unsigned long repeat_summarisation_count;
 struct addrlist distinct_failure_sites;
 
+struct cancellation { int state, type; };
+static void restore_cancellation(struct cancellation *old)
+{
+	pthread_setcancelstate(old->state, NULL);
+	pthread_setcanceltype(old->type, NULL);
+}
+
+#define HOLD_OFF_CANCELLATION \
+	struct cancellation old_cancellation __attribute__((cleanup(restore_cancellation))); \
+	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old_cancellation.state); \
+	pthread_setcanceltype(PTHREAD_CANCEL_DEFERRED, &old_cancellation.type);
+
+static _Bool is_new_in(struct addrlist *l, const void *addr)
+{
+	__liballocs_lock();
+	_Bool is_new = !__liballocs_addrlist_contains(l, (void*) addr);
+	if (is_new) __liballocs_addrlist_add(l, (void*) addr);
+	__liballocs_unlock();
+	return is_new;
+}
+
 /* This filter is used to avoid repeated warnings, unless 
  * the user has requested them (verbose mode). */
 static _Bool should_report_failure_at(const void *site, const struct uniqtype *maybe_test_uniqtype,
@@ -226,13 +249,7 @@ static _Bool should_report_failure_at(const void *site, const struct uniqtype *m
 {
 	if (is_suppressed(maybe_test_uniqtype, site, maybe_alloc_uniqtype)) return 0;
 	if (verbose) return 1;
-	_Bool is_unseen = !__liballocs_addrlist_contains(&distinct_failure_sites, (void*) site);
-	if (is_unseen)
-	{
-		__liballocs_addrlist_add(&distinct_failure_sites, (void*) site);
-		return 1;
-	}
-	else return 0;
+	return is_new_in(&distinct_failure_sites, site);
 }
 
 static void print_libcrunch_exit_summary(void)
@@ -341,9 +358,10 @@ static void fill_separated_words(const char **out, const char *str, char sep, un
 		while (*pos == sep) ++pos;
 	} while (*pos != '\0' && n_added < max);
 }
-#define MSGLIT(s) dummy_ret = write(2, (s), sizeof (s) - 1)
-#define MSGBUF(s) dummy_ret = write(2, (s), strlen((s)))
-#define MSGCHAR(c) do { dummy_char = (c); dummy_ret = write(2, &dummy_char, 1); } while(0)
+#define MSGBUF(s) (msg_end = stpcpy(msg_end, (s)))
+#define MSGLIT(s) MSGBUF(s)
+#define MSGCHAR(c) (*msg_end++ = (c))
+#define MSGSEND() (dummy_ret = write(2, msg, msg_end - msg))
 #define HEXCHAR(n) (((n) > 9) ? ('a' + ((n)-10)) : '0' + (n))
 #define DECCHAR(n) ('0' + (n))
 #define MSGADDR(a) MSGCHAR(HEXCHAR((a >> 60) % 16)); \
@@ -372,8 +390,8 @@ static __thread _Bool did_fixup;
 void try_register_fixup(int regnum, mcontext_t *p_mcontext)
 {
 	const char *kindstr;
-	char dummy_char;
-	int dummy_ret;
+	char msg[256], *msg_end = msg;
+	int dummy_ret __attribute__((unused));
 	uintptr_t *p_savedval = 0;
 	
 	#define CASE(frag, FRAG) case DWARF_X86_64_ ##FRAG: \
@@ -399,6 +417,7 @@ void try_register_fixup(int regnum, mcontext_t *p_mcontext)
 		CASE(rip, RIP)
 		default:
 			MSGLIT("register mapping error\n");
+			MSGSEND();
 			return;
 	}
 	#undef CASE
@@ -430,6 +449,7 @@ void try_register_fixup(int regnum, mcontext_t *p_mcontext)
 	MSGLIT("; resuming with 0x");
 	MSGADDR(*p_savedval);
 	MSGLIT("\n");
+	MSGSEND();
 	did_fixup = 1;
 }
 
@@ -467,6 +487,14 @@ static void do_old_action(struct sigaction *old, int signum, siginfo_t *info, vo
 	if (was_sent) raise(signum);
 }
 
+static void set_mask_of_old_action(const struct sigaction *old, int signum, const ucontext_t *ucontext)
+{
+	sigset_t mask;
+	sigorset(&mask, &ucontext->uc_sigmask, &old->sa_mask);
+	if (!(old->sa_flags & SA_NODEFER)) sigaddset(&mask, signum);
+	pthread_sigmask(SIG_SETMASK, &mask, NULL);
+}
+
 static void handle_fault(int signum, siginfo_t *info, void *ucontext_as_void)
 {
 	/* If we got a fault at an address that looks like a trap pointer, then
@@ -499,7 +527,8 @@ static void handle_fault(int signum, siginfo_t *info, void *ucontext_as_void)
 	 * (to restart with a correct pointer)
 	 * or emulate the access (no need to restart; but slower).
 	 * We can ask libsystrap to decode the instruction operands for us. */
-	int saved_errno = errno;
+	int saved_errno = errno, cancel_state;
+	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
 	did_fixup = 0;
 	if (info->si_code == SI_KERNEL && faulting_code_address < (1ul << LIBCRUNCH_TRAP_TAG_SHIFT))
 	{
@@ -512,15 +541,20 @@ static void handle_fault(int signum, siginfo_t *info, void *ucontext_as_void)
 	
 	if (info->si_code == SEGV_ACCERR && (unsigned long) info->si_addr - (unsigned long) __bounds_sp < 4096)
 	{
+		char msg[256], *msg_end = msg;
 		int dummy_ret __attribute__((unused));
 		MSGLIT("*** libcrunch: too deep a recursion: no room left for the bounds of the arguments\n");
+		MSGSEND();
 	}
 	
 	/* If we fixed something up, we can try resuming execution.
 	 * Otherwise, the fault isn't ours. */
-	errno = saved_errno;
+	pthread_setcancelstate(cancel_state, NULL);
+	struct sigaction *old = signum == SIGBUS ? &old_bus_action : &old_segv_action;
 	if (did_fixup) ++__libcrunch_fault_handler_fixups;
-	else do_old_action(signum == SIGBUS ? &old_bus_action : &old_segv_action, signum, info, ucontext);
+	else set_mask_of_old_action(old, signum, ucontext);
+	errno = saved_errno;
+	if (!did_fixup) do_old_action(old, signum, info, ucontext);
 }
 
 static void install_fault_handler(int signum, struct sigaction *old)
@@ -528,9 +562,10 @@ static void install_fault_handler(int signum, struct sigaction *old)
 	sigaction(signum, NULL, old);
 	struct sigaction new_action = {
 		.sa_sigaction = handle_fault,
-		.sa_mask = old->sa_mask,
 		.sa_flags = SA_SIGINFO | (old->sa_flags & (SA_ONSTACK|SA_NODEFER|SA_RESTART))
 	};
+	fill_with_asynchronous_signals(&new_action.sa_mask);
+	sigorset(&new_action.sa_mask, &new_action.sa_mask, &old->sa_mask);
 	sigaction(signum, &new_action, NULL);
 }
 
@@ -741,7 +776,14 @@ static void report_failure(const void *site,
 	...)
 {
 	va_list ap;
+	char line[2048];
+	int len = snprintf(line, sizeof line, "Failed check at %p (%s): %s", site,
+		format_symbolic_address(site), check_kind_names[kind]);
 	va_start(ap, fmt);
+	if (len < (int) sizeof line) len += vsnprintf(line + len, sizeof line - len, fmt, ap);
+	va_end(ap);
+	if (len >= (int) sizeof line) strcpy(line + sizeof line - sizeof "...", "...");
+	flockfile(crunch_stream_err);
 	if (last_failed_check.site == site
 			&& last_failed_check.opaque_decider /* deepest_subobject_type */ == found_uniqtype)
 	{
@@ -750,16 +792,13 @@ static void report_failure(const void *site,
 	else
 	{
 		report_repeat_failure_summary();
-		debug_printf(0, "Failed check at %p (%s): %s", site,
-			format_symbolic_address(site), check_kind_names[kind]);
-		debug_vprintf_nohdr(0, fmt, ap);
-		debug_printf_bare(0, "\n");
+		debug_println(0, "%s", line);
 		last_failed_check.kind = kind;
 		last_failed_check.site = site;
 		// FIXME: the choice of decider depends on the check kind
 		last_failed_check.opaque_decider /* deepest_subobject_type */ = found_uniqtype;
 	}
-	va_end(ap);
+	funlockfile(crunch_stream_err);
 }
 
 static void cache_bounds(const void *range_base, const void *range_limit, unsigned period,
@@ -781,6 +820,19 @@ static void cache_fake_bounds(const void *range_base, const void *range_limit, u
 	__liballocs_unlock();
 }
 
+static void uncache_entry(const struct __libcrunch_memrange_cache_entry_s *entry)
+{
+	struct __libcrunch_memrange_cache *cache = &__libcrunch_ool_cache;
+	__liballocs_lock();
+	for (unsigned i = 1; i <= cache->max_pos; ++i)
+	{
+		if ((cache->validity & (1u<<(i-1))) && cache->entries[i].version == entry->version
+			&& cache->entries[i].range_base == entry->range_base
+			&& cache->entries[i].range_limit == entry->range_limit) __libcrunch_cache_invalidate(cache, i);
+	}
+	__liballocs_unlock();
+}
+
 static _Bool is_address(const void *ptr)
 {
 	return ptr && (uintptr_t) ptr < (1ul << USER_ADDRESS_BITS);
@@ -795,6 +847,7 @@ static _Bool is_char_type(const struct uniqtype *t)
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t)
 {
+	HOLD_OFF_CANCELLATION
 	const void *ptr = (const void *) ptrval;
 	if (!t || t->pos_maxoff == 0 || !is_address(ptr)) return;
 	if (is_char_type(t)) return;
@@ -806,15 +859,13 @@ void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bou
 	struct big_allocation *b;
 	struct allocator *a = __liballocs_leaf_allocator_for(ptr, &b);
 	if (!a || !a->is_cacheable) return;
-	__libcrunch_bounds_t from_cache = __fetch_bounds_from_cache(ptr, ptr, t, t->pos_maxoff);
+	struct __libcrunch_memrange_cache_entry_s hit;
+	__libcrunch_bounds_t from_cache = __fetch_bounds_and_entry_from_cache(ptr, ptr, t, t->pos_maxoff, &hit);
 	if (!__libcrunch_bounds_invalid(from_cache, ptr))
 	{
-		struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_range(&__libcrunch_ool_cache, ptr);
-		if (!hit || hit->depth == 0 || __libcrunch_get_limit(from_cache, ptr) == (void*) -1
+		if (__libcrunch_get_limit(from_cache, ptr) == (void*) -1 || hit.depth == 0
 			|| __libcrunch_valid_bounds_equal(from_cache, ptr_bounds)) return;
-		__liballocs_lock();
-		__libcrunch_cache_invalidate(&__libcrunch_ool_cache, hit - &__libcrunch_ool_cache.entries[0]);
-		__liballocs_unlock();
+		uncache_entry(&hit);
 	}
 	cache_bounds(__libcrunch_get_base(ptr_bounds, ptr), __libcrunch_get_limit(ptr_bounds, ptr),
 			t->pos_maxoff, 0, t, 1 /* HACK FIXME */);
@@ -1132,6 +1183,7 @@ static _Bool try_specialize_memrange_type(
 
 int __is_a_internal(const void *obj, const void *arg)
 {
+	HOLD_OFF_CANCELLATION
 	const struct uniqtype *test_uniqtype = (const struct uniqtype *) arg;
 	profile_cache_miss(obj, arg, __builtin_return_address(0));
 	unsigned containing_instance_offset = 0;
@@ -1250,6 +1302,7 @@ out:
 
 int __like_a_internal(const void *obj, const void *arg)
 {
+	HOLD_OFF_CANCELLATION
 	const struct uniqtype *test_uniqtype = (const struct uniqtype *) arg;
 	
 	CHECK_INIT
@@ -1399,6 +1452,7 @@ static _Bool offset_and_name_match_cb(struct uniqtype *u, struct uniqtype_contai
 
 int __named_a_internal(const void *obj, const void *arg)
 {
+	HOLD_OFF_CANCELLATION
 	const char *test_typestr = (const char *) arg;
 	// FIXME: use our recursive subobject search here? HMM -- semantics are non-obvious.
 	CHECK_INIT
@@ -1451,6 +1505,7 @@ named_a_failed:
 int 
 __check_args_internal(const void *obj, int nargs, ...)
 {
+	HOLD_OFF_CANCELLATION
 	CHECK_INIT
 	DO_QUERY(obj)
 	/* No need for subobject stuff or array-precisifying stuff. */
@@ -1517,6 +1572,7 @@ out:
 
 int __is_a_function_refining_internal(const void *obj, const void *arg)
 {
+	HOLD_OFF_CANCELLATION
 	const struct uniqtype *test_uniqtype = (const struct uniqtype *) arg;
 	
 	CHECK_INIT
@@ -1726,6 +1782,7 @@ static _Bool is_abstract_pointer_type(struct uniqtype *t)
 
 int __loosely_like_a_internal(const void *obj, const void *arg)
 {
+	HOLD_OFF_CANCELLATION
 	struct uniqtype *test_uniqtype = (struct uniqtype *) arg;
 	
 	CHECK_INIT
@@ -1996,6 +2053,7 @@ static _Bool try_specialize_memrange_type(
 
 int __is_a_pointer_of_degree_internal(const void *obj, int d)
 {
+	HOLD_OFF_CANCELLATION
 	CHECK_INIT
 	DO_QUERY(obj)
 	DO_PRECISIFY(alloc_uniqtype, alloc_start, alloc_size_bytes, a)
@@ -2096,6 +2154,7 @@ struct uniqtype *get_or_create_type_of_pointer_to(struct uniqtype *t)
 }
 int __can_hold_pointer_internal(const void *obj, const void *value)
 {
+	HOLD_OFF_CANCELLATION
 	struct allocator *obj_a;
 	const void *obj_alloc_start;
 	size_t obj_alloc_size_bytes;
@@ -2983,6 +3042,7 @@ out_fail:
 void __libcrunch_bounds_error_at(const void *derived, const void *derivedfrom, 
 		__libcrunch_bounds_t bounds, const void *addr)
 {
+	HOLD_OFF_CANCELLATION
 	__libcrunch_check_init();
 	
 	report_failure_if_necessary(addr,
@@ -3006,6 +3066,7 @@ void __libcrunch_bounds_error_at(const void *derived, const void *derivedfrom,
 
 void __libcrunch_soft_deref_error_at(const void *ptr, __libcrunch_bounds_t bounds, const void *addr)
 {
+	HOLD_OFF_CANCELLATION
 	__libcrunch_check_init();
 	
 	report_failure_if_necessary(addr,
@@ -3032,8 +3093,7 @@ static void report_untyped_fetch(const void *site)
 {
 	__libcrunch_check_init();
 	++__libcrunch_fetch_bounds_untyped;
-	if (__liballocs_addrlist_contains(&untyped_fetch_sites, (void*) site)) return;
-	__liballocs_addrlist_add(&untyped_fetch_sites, (void*) site);
+	if (!is_new_in(&untyped_fetch_sites, site)) return;
 	debug_println(0, "not checking the bounds of a pointer at %p (%s): the type it points to has no metadata. "
 		"Build and link with crunchbcc, which makes it, and keep META_BASE the same at run time.",
 		site, format_symbolic_address(site));
@@ -3063,8 +3123,9 @@ static __libcrunch_bounds_t fetch_bounds(const void *ptr, const void *derived_pt
 	}
 	if (is_char_type(t))
 	{
+		struct __libcrunch_memrange_cache_entry_s entry;
 		struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_type(
-			&__libcrunch_ool_cache, ptr, t);
+			&__libcrunch_ool_cache, ptr, t, &entry);
 		if (hit && hit->period == 1) return __make_bounds(
 			(unsigned long) hit->range_base, (unsigned long) hit->range_limit);
 	}
@@ -3085,6 +3146,7 @@ __libcrunch_bounds_t
 (__attribute__((pure)) __fetch_bounds_ool)
 (const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
+	HOLD_OFF_CANCELLATION
 	return fetch_bounds(ptr, derived_ptr, t, __builtin_return_address(0));
 }
 
@@ -3094,16 +3156,17 @@ static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqt
 		|| t->pos_maxoff == UNIQTYPE_POS_MAXOFF_UNBOUNDED) return fetch_bounds(ptr, ptr, t, site);
 	struct bounds_query q;
 	struct range before;
-	__libcrunch_bounds_t after = __fetch_bounds_from_cache(ptr, ptr, t, t->pos_maxoff);
+	struct __libcrunch_memrange_cache_entry_s hit;
+	__libcrunch_bounds_t after = __fetch_bounds_and_entry_from_cache(ptr, ptr, t, t->pos_maxoff, &hit);
 	_Bool is_cached = !__libcrunch_bounds_invalid(after, ptr);
 	++__libcrunch_fetch_bounds_called;
 	if (is_cached && __libcrunch_get_limit(after, ptr) == (void*) -1) return after;
-	struct __libcrunch_memrange_cache_entry_s *hit = is_cached
-		? __libcrunch_memrange_cache_lookup_range(&__libcrunch_ool_cache, ptr) : NULL;
-	if (!hit || hit->depth != 0)
+	_Bool is_whole = is_cached && hit.depth == 0, is_block_start = 0;
+	if (!is_whole)
 	{
 		++__libcrunch_fetch_bounds_missed_cache;
 		struct liballocs_err *err = query_for_bounds(ptr, &q);
+		is_block_start = !err && q.a == &__default_lib_malloc_allocator && q.alloc_start == ptr;
 		struct range larger;
 		if (!is_cached) after = fetch_bounds_from_query(&q, err, ptr, ptr, t, 1);
 		else if (!is_unknown(&q, err, ptr) && find_larger_objects_at(&q, ptr, t, &larger))
@@ -3115,8 +3178,8 @@ static __libcrunch_bounds_t fetch_bounds_both_ways(const char *ptr, struct uniqt
 	}
 	if ((const char *) __libcrunch_get_base(after, ptr) != ptr) return after;
 	struct big_allocation *b;
-	if (hit && hit->depth == 0 && !was_one_past
-		&& __liballocs_leaf_allocator_for(ptr, &b) == &__default_lib_malloc_allocator) return after;
+	if (is_whole) is_block_start = __liballocs_leaf_allocator_for(ptr, &b) == &__default_lib_malloc_allocator;
+	if (is_block_start && !was_one_past) return after;
 	++__libcrunch_fetch_bounds_called;
 	++__libcrunch_fetch_bounds_missed_cache;
 	if (query_for_bounds(ptr - 1, &q)) return after;
@@ -3165,6 +3228,7 @@ static _Bool runs_to_end_of_block(const struct bounds_query *q, const char *arra
 
 __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const void *array, const void *container, unsigned long size)
 {
+	HOLD_OFF_CANCELLATION
 	__libcrunch_bounds_t declared = __make_bounds((unsigned long) array, (unsigned long) array + size);
 	if (!is_address(container) || size == 0) return declared;
 	++__libcrunch_fetch_bounds_called;
@@ -3181,6 +3245,7 @@ __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_of_last_array)(const 
 __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const void *ptr, struct uniqtype *t);
 __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const void *ptr, struct uniqtype *t)
 {
+	HOLD_OFF_CANCELLATION
 	if (__libcrunch_is_trap_ptr(ptr)) return fetch_bounds(ptr, ptr, t, __builtin_return_address(0));
 	return fetch_bounds_both_ways(ptr, t, 0, __builtin_return_address(0));
 }
@@ -3188,6 +3253,7 @@ __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool_after_cast)(const
 __libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t);
 __libcrunch_bounds_t (__attribute__((nonnull(1))) __fetch_bounds_after_one_past_cast)(const void **p_ptr, struct uniqtype *t)
 {
+	HOLD_OFF_CANCELLATION
 	const char *ptr = (const char *) __libcrunch_detrap(*p_ptr);
 	if (t && t->pos_maxoff != 0 && t->pos_maxoff != UNIQTYPE_POS_MAXOFF_UNBOUNDED)
 	{
@@ -3208,6 +3274,7 @@ __libcrunch_bounds_t
 (__attribute__((const)) __fetch_bounds_ool_via_dladdr)
 (const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
+	HOLD_OFF_CANCELLATION
 	if (!ptr) return __make_bounds(0, 1);
 	/* If we have one-past pointers, pretend we're asking for one before.
 	 * FIXME: why not blanket-detrap? why just one-past? */
@@ -3241,6 +3308,7 @@ __libcrunch_bounds_t
 void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const void **dest, const void *srcval, __libcrunch_bounds_t val_bounds, struct uniqtype *static_guessed_srcval_pointee_type);
 void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const void **dest, const void *srcval, __libcrunch_bounds_t val_bounds, struct uniqtype *static_guessed_srcval_pointee_type)
 {
+	HOLD_OFF_CANCELLATION
 #ifdef LIBCRUNCH_KEEP_EXPENSIVE_COUNTS
 	++__libcrunch_ptr_stores;
 #endif
@@ -3352,14 +3420,14 @@ void __libcrunch_ool_check_cache_sanity(struct __libcrunch_memrange_cache *cache
 	__libcrunch_check_cache_sanity(cache);
 }
 
-struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_type(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t)
+struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_type(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t, struct __libcrunch_memrange_cache_entry_s *out)
 {
-	return __libcrunch_memrange_cache_lookup_with_type(cache, obj, t);
+	return __libcrunch_memrange_cache_lookup_with_type(cache, obj, t, out);
 }
 
-struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_size(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t, unsigned sz)
+struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_size(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t, unsigned sz, struct __libcrunch_memrange_cache_entry_s *out)
 {
-	return __libcrunch_memrange_cache_lookup_with_size(cache, obj, sz);
+	return __libcrunch_memrange_cache_lookup_with_size(cache, obj, sz, out);
 }
 
 struct uniqtype * __libcrunch_ool_get_cached_object_type(const void *addr)

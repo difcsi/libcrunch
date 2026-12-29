@@ -9,6 +9,7 @@
 #include "memtable.h"
 #include "generic_malloc_index.h"
 #include "liballocs_private.h"
+#include <signal.h>
 #include <stdint.h>
 #include <err.h>
 
@@ -73,6 +74,12 @@ extern unsigned long __libcrunch_fetch_bounds_missed_cache;
 
 /* Only defined in the real libcrunch (preload version, not stubs) */
 extern int __libcrunch_really_loaded __attribute__((weak));
+
+void leave_out_of_core_dumps(unsigned long begin, unsigned long end) __attribute__((visibility("hidden")));
+void __libcrunch_ensure_bounds_stack(void) __attribute__((visibility("hidden")));
+void fill_with_asynchronous_signals(sigset_t *set) __attribute__((visibility("hidden")));
+void *__libcrunch_run_pthread(void *arg);
+int __libcrunch_run_c11_thread(void *arg);
 
 void __libcrunch_bounds_error_at(const void *derived, const void *derivedfrom, 
 		__libcrunch_bounds_t bounds, const void *addr);

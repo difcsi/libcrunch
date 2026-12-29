@@ -346,9 +346,10 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __is_aU )(cons
 	// now we're really started 
 	__libcrunch_begun++; 
 
+	struct __libcrunch_memrange_cache_entry_s entry;
 	struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_type(
 		&__libcrunch_ool_cache,
-		obj, (struct uniqtype*) uniqtype);
+		obj, (struct uniqtype*) uniqtype, &entry);
 	if (hit)
 	{
 		// hit!
@@ -572,9 +573,10 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __can_hold_poi
 	__libcrunch_begun++;
 	/* First we look in the cache for any pointer-sized object
 	 * at the target site. Then if it's a pointer... */
+	struct __libcrunch_memrange_cache_entry_s entry;
 	struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_size(
 		&__libcrunch_ool_cache,
-		target, sizeof (void*));
+		target, sizeof (void*), &entry);
 	if (hit)
 	{
 		/* We succeed iff hit->t is a pointer type
@@ -584,9 +586,10 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __can_hold_poi
 		// (for clients that can't afford to include uniqtype-defs.h)
 		if (UNIQTYPE_QD_KIND(hit->t) == 8 /* pointer */)
 		{
+			struct __libcrunch_memrange_cache_entry_s entry2;
 			struct __libcrunch_memrange_cache_entry_s *hit2 = __libcrunch_memrange_cache_lookup_with_type(
 				&__libcrunch_ool_cache,
-				value, UNIQTYPE_QD_RELATED0_T(hit->t));
+				value, UNIQTYPE_QD_RELATED0_T(hit->t), &entry2);
 			if (hit2)
 			{
 				++__libcrunch_is_a_hit_cache;
@@ -896,8 +899,8 @@ extern inline void ( __attribute__((always_inline,gnu_inline)) __prefill_cache_h
 	__ensure_bounds_in_cache(ptr, ptr_bounds, t);
 }
 
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t, unsigned long t_sz);
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t __attribute__((unused)), unsigned long t_sz)
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_and_entry_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t, unsigned long t_sz, struct __libcrunch_memrange_cache_entry_s *out_entry);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_and_entry_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t __attribute__((unused)), unsigned long t_sz, struct __libcrunch_memrange_cache_entry_s *out_entry)
 {
 	/* We understand trap ptrs */
 	const void *testptr;
@@ -910,7 +913,7 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	/* If we hit the is-a cache, we can return an answer inline. There are several
 	 * different ways this can pan out. See the cases listed in libcrunch_cache.h */
 	struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_range(
-			&__libcrunch_ool_cache, testptr);
+			&__libcrunch_ool_cache, testptr, out_entry);
 	// case 1: top-level match
 	if (hit &&
 		QUERY_SIZE_MATCHES_TOPLEVEL_RANGE(*hit, testptr, t_sz)
@@ -946,7 +949,7 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	}
 
 	if (unlikely((hit = __libcrunch_memrange_cache_lookup_with_size(
-			&__libcrunch_fake_bounds_cache, testptr, /* t->pos_maxoff */ t_sz), hit != (void*)0)))
+			&__libcrunch_fake_bounds_cache, testptr, /* t->pos_maxoff */ t_sz, out_entry), hit != (void*)0)))
 	{
 		/* We hit a "fake" entry that we use to suppress repeated failures for
 		 * unknown allocations. It says nothing about the memory next to it.
@@ -956,6 +959,13 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 		return __libcrunch_max_bounds(derived);
 	}
 	return __libcrunch_make_invalid_bounds(ptr);
+}
+
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t, unsigned long t_sz);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t __attribute__((unused)), unsigned long t_sz)
+{
+	struct __libcrunch_memrange_cache_entry_s entry;
+	return __fetch_bounds_and_entry_from_cache(ptr, derived_ptr_maybetrapped, t, t_sz, &entry);
 }
 
 extern __libcrunch_bounds_t (__attribute__((pure)) __fetch_bounds_ool)(const void *ptr, const void *derived_ptr, struct uniqtype *t);
