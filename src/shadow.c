@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 
+#include <stdio.h>
 #include <string.h>
 #include <dlfcn.h>
 #include <unistd.h>
@@ -17,6 +18,7 @@
 #include "maps.h"
 #include "relf.h"
 #include "systrap.h"
+#include "raw-syscalls-defs.h"
 #include "pageindex.h"
 #include "libcrunch.h"
 #include "libcrunch_private.h"
@@ -140,9 +142,9 @@ void __wrap___liballocs_nudge_mmap(void **p_addr, size_t *p_length, int *p_prot,
 	}
 	
 	// now check we did something sensible
-	if (&pageindex && pageindex)
+	if (&__liballocs_pageindex && __liballocs_pageindex)
 	{
-		assert(pageindex[ ((uintptr_t) (*p_addr)) >> LOG_PAGE_SIZE ] == 0);
+		assert(__liballocs_pageindex[ ((uintptr_t) (*p_addr)) >> LOG_PAGE_SIZE ] == 0);
 	}
 	
 #undef is_in_range
@@ -158,6 +160,15 @@ extern __thread unsigned long *volatile __bounds_sp __attribute__((weak,alias("_
 extern char **environ;
 
 static void init_shadow_entries(void);
+
+static void leave_out_of_core_dumps(unsigned long begin, unsigned long end)
+{
+	if (0 != madvise((void*) begin, end - begin, MADV_DONTDUMP))
+	{
+		static const char msg[] = "could not leave the shadow space out of core dumps, so they will be slow\n";
+		raw_write(2, msg, sizeof msg - 1);
+	}
+}
 
 static void init_shadow_space(void) // constructor (declared above)
 {
@@ -217,18 +228,22 @@ static void init_shadow_space(void) // constructor (declared above)
 		/* size */ 0x755555556000ul - 0x700000000000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED, -1, 0);
 	if (__libcrunch_bounds_bases_region_00 != (void*) 0x700000000000ul) abort();
+	leave_out_of_core_dumps(0x700000000000ul, 0x755555556000ul);
 	__libcrunch_bounds_bases_region_2a = mmap(/* base */ (void*) 0x5aaaaaaab000ul, 
 		/* size */ 0x600000000000ul - 0x5aaaaaaab000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED, -1, 0);
 	if (__libcrunch_bounds_bases_region_2a != (void*) 0x5aaaaaaab000ul) abort();
+	leave_out_of_core_dumps(0x5aaaaaaab000ul, 0x600000000000ul);
 	__libcrunch_bounds_bases_region_55 = mmap(/* base */ (void*) 0x255555556000ul,
 		/* size */ 0x265555556000ul - 0x255555556000ul, PROT_READ|PROT_WRITE,
 		MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED, -1, 0);
 	if (__libcrunch_bounds_bases_region_55 != (void*) 0x255555556000) abort();
+	leave_out_of_core_dumps(0x255555556000ul, 0x265555556000ul);
 	__libcrunch_bounds_bases_region_7a = mmap(/* base */ (void*) 0x0aaaaaaab000ul, 
 		/* size */ 0x100000000000ul - 0x0aaaaaaab000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED, -1, 0);
 	if (__libcrunch_bounds_bases_region_7a != (void*) 0x0aaaaaaab000ul) abort();
+	leave_out_of_core_dumps(0x0aaaaaaab000ul, 0x100000000000ul);
 	
 	/* Nasty but pleasing trick:
 	 * - if the full libcrunch is not loaded, 
@@ -251,20 +266,24 @@ static void init_shadow_space(void) // constructor (declared above)
 		/* size */ 0x0aaaaaaab000ul - 0x080000000000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|flags|MAP_NORESERVE|MAP_FIXED, fd, 0);
 	if (__libcrunch_bounds_sizes_region_00 != (void*) 0x080000000000ul) abort();
+	leave_out_of_core_dumps(0x080000000000ul, 0x0aaaaaaab000ul);
 	if (!libcrunch_is_loaded && fd != -1 &&
 		*(unsigned *) __libcrunch_bounds_sizes_region_00 != 0xffffffffu) abort();
 	__libcrunch_bounds_sizes_region_2a = mmap(/* base */ (void*) 0x1d5555556000ul, 
 		/* size */ 0x22aaaaaab000ul - 0x1d5555556000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|flags|MAP_NORESERVE|MAP_FIXED, fd, 0);
 	if (__libcrunch_bounds_sizes_region_2a != (void*) 0x1d5555556000ul) abort();
+	leave_out_of_core_dumps(0x1d5555556000ul, 0x22aaaaaab000ul);
 	__libcrunch_bounds_sizes_region_55 = mmap(/* base */ (void*) 0x32aa80000000ul,
 		/* size */ 0x332aaaaab000ul - 0x32aa80000000ul, PROT_READ|PROT_WRITE,
 		MAP_PRIVATE|flags|MAP_NORESERVE|MAP_FIXED, fd, 0);
 	if (__libcrunch_bounds_sizes_region_55 != (void*) 0x32aa80000000ul) abort();
+	leave_out_of_core_dumps(0x32aa80000000ul, 0x332aaaaab000ul);
 	__libcrunch_bounds_sizes_region_7a = mmap(/* base */ (void*) 0x455555556000ul, 
 		/* size */ 0x480000000000ul - 0x455555556000ul, PROT_READ|PROT_WRITE, 
 		MAP_PRIVATE|flags|MAP_NORESERVE|MAP_FIXED, fd, 0);
 	if (__libcrunch_bounds_sizes_region_7a != (void*) 0x455555556000ul) abort();
+	leave_out_of_core_dumps(0x455555556000ul, 0x480000000000ul);
 
 	if (!libcrunch_is_loaded && fd != -1)
 	{
@@ -297,7 +316,7 @@ static void init_shadow_entries(void)
 
 	/* DON'T use __shadow_store_bounds_for here because it requires a type argument. 
 	 * And we are running so early that we might not have our metadata. */
-	for (const char **argvi = lims.argv_vector_start; argvi != lims.argv_vector_terminator; ++argvi)
+	for (const char **argvi = lims.arg_vector_start; argvi != lims.arg_vector_terminator; ++argvi)
 	{
 		/* We're pointing at a stored pointer. */
 		*BASE_STORED(argvi) = (void*) *argvi;
@@ -310,8 +329,8 @@ static void init_shadow_entries(void)
 		*SIZE_STORED(envi) = strlen(*envi) + 1;
 	}
 	/* Leave argv's bounds there on the shadow stack for main() to pick up. */
-	__push_argument_bounds_base_limit(lims.argv_vector_start, 
-			(unsigned long) lims.argv_vector_start, (unsigned long) (lims.argv_vector_terminator + 1));
+	__push_argument_bounds_base_limit(lims.arg_vector_start, 
+			(unsigned long) lims.arg_vector_start, (unsigned long) (lims.arg_vector_terminator + 1));
 	
 	struct link_map *exe_handle = get_exe_handle();
 	void *main_addr = fake_dlsym(exe_handle, "main");

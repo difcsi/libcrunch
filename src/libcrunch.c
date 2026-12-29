@@ -56,7 +56,8 @@ int enumerate_operands(unsigned const char *ins, unsigned const char *end,
 		unsigned long */*p_reg*/, int */*p_mem_seg*/, unsigned long */*p_mem_off*/,
 		int */*p_fromreg1*/, int */*p_fromreg2*/, void */*arg*/),
 	void *arg
-	);
+	) __attribute__((weak));
+#pragma weak __uniqtype____EXISTS1___PTR__1
 void raw_exit(int) __attribute__((noreturn));
 /* argh: more from libsystrap, also stolen from libdwarfpp */
 enum dwarf_regs_x86_64
@@ -234,17 +235,6 @@ unsigned long __libcrunch_ptr_derivations;
 unsigned long __libcrunch_ptr_derefs;
 unsigned long __libcrunch_ptr_stores;
 
-/* We maintain a *separate* cache of "fake bounds" that remember ranges 
- * over which we've let arithmetic go ahead because we had no type info
- * for the allocation. Without this, many programs will repeatedly report
- * failures getting bounds. We keep it separate to avoid interference with
- * the main cache. */
-// FIXME: this should be thread-local but my gdb can't grok that
-struct __liballocs_memrange_cache /* __thread */ __libcrunch_fake_bounds_cache = {
-	.max_pos = 1 + LIBALLOCS_MEMRANGE_CACHE_MAX_SIZE,
-	.next_victim = 1
-};
-
 static void report_repeat_failure_summary(void);
 static unsigned long repeat_summarisation_count;
 struct addrlist distinct_failure_sites;
@@ -265,7 +255,7 @@ static _Bool should_report_failure_at(const void *site, const struct uniqtype *m
 	else return 0;
 }
 
-static void print_exit_summary(void)
+static void print_libcrunch_exit_summary(void)
 {
 	if (__libcrunch_begun == 0 && __libcrunch_ptr_derefs == 0
 		&& __libcrunch_fetch_bounds_called == 0 /* FIXME: replace with __fetch_bounds_internal failure counter */
@@ -569,7 +559,8 @@ static void handle_sigsegv(int signum, siginfo_t *info, void *ucontext_as_void)
 	 * or emulate the access (no need to restart; but slower).
 	 * We can ask libsystrap to decode the instruction operands for us. */
 	did_fixup = 0;
-	int ret = enumerate_operands((unsigned const char *) faulting_code_address, 
+	if (!&enumerate_operands) MSGLIT("*** libsystrap was built without an operand decoder, so cannot fix up trapped pointers\n");
+	else enumerate_operands((unsigned const char *) faulting_code_address, 
 		(unsigned const char *) faulting_code_address + 16,
 		&ucontext->uc_mcontext,
 		saw_operand_cb,
@@ -625,7 +616,7 @@ static void early_init(void)
 	verbose = __libcrunch_debug_level >= 1 || getenv("LIBCRUNCH_VERBOSE");
 	
 	// print a summary when the program exits
-	atexit(print_exit_summary);
+	atexit(print_libcrunch_exit_summary);
 }
 
 static void clear_mem_refbits(void)
@@ -826,22 +817,28 @@ static void report_failure(const void *site,
 static void cache_bounds(const void *range_base, const void *range_limit, unsigned period,
 	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
-	__liballocs_cache_with_type(&__liballocs_ool_cache,
+	__liballocs_lock();
+	__libcrunch_cache_with_type(&__libcrunch_ool_cache,
 		range_base, range_limit, period, offset_to_t, t, depth);
+	__liballocs_unlock();
 }
 static void cache_is_a(const void *range_base, const void *range_limit, unsigned period,
 	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
-	__liballocs_cache_with_type(&__liballocs_ool_cache,
+	__liballocs_lock();
+	__libcrunch_cache_with_type(&__libcrunch_ool_cache,
 		range_base, range_limit, period, offset_to_t, t, depth);
+	__liballocs_unlock();
 }
 static void cache_fake_bounds(const void *range_base, const void *range_limit, unsigned period,
 	unsigned offset_to_t, const struct uniqtype *t, unsigned short depth)
 {
 	debug_println(1, "Creating fake bounds %p-%p", range_base, range_limit);
-	__liballocs_cache_with_type(&__libcrunch_fake_bounds_cache,
+	__liballocs_lock();
+	__libcrunch_cache_with_type(&__libcrunch_fake_bounds_cache,
 		range_base, range_limit, period,
 		0, t, depth);
+	__liballocs_unlock();
 }
 
 void __ensure_bounds_in_cache(unsigned long ptrval, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);
@@ -885,10 +882,10 @@ __libcrunch_check_init();
 	if (__builtin_expect(err != NULL, 0)) goto out; /* liballocs has already counted this abort */ \
 
 #define DO_PRECISIFY(alloc_uniqtype, alloc_start, alloc_size_bytes, allocator) \
-	if (alloc_uniqtype && alloc_uniqtype->make_precise) \
+	if (alloc_uniqtype && LIBCRUNCH_MAKE_PRECISE_FN(alloc_uniqtype)) \
 	{ \
 		/* HACK: special-case to avoid overheads of 1-element array type creation */ \
-		if (alloc_uniqtype->make_precise == __liballocs_make_array_precise_with_memory_bounds && \
+		if (LIBCRUNCH_MAKE_PRECISE_FN(alloc_uniqtype) == __liballocs_make_array_precise_with_memory_bounds && \
 			1 == (alloc_size_bytes / alloc_uniqtype->pos_maxoff)) \
 		{ \
 			alloc_uniqtype = UNIQTYPE_ARRAY_ELEMENT_TYPE(alloc_uniqtype); \
@@ -897,7 +894,7 @@ __libcrunch_check_init();
 		{ \
 			/* FIXME: should really do a fuller treatment of make_precise, to allow e.g. */ \
 			/* returning a fresh uniqtype into a buffer, and (even) passing mcontext. */ \
-			alloc_uniqtype = alloc_uniqtype->make_precise(alloc_uniqtype, \
+			alloc_uniqtype = LIBCRUNCH_MAKE_PRECISE_FN(alloc_uniqtype)(alloc_uniqtype, \
 				NULL, 0, (void*) alloc_start, (void*) alloc_start, alloc_size_bytes, \
 				__builtin_return_address(0), NULL); \
 		} \
@@ -961,18 +958,6 @@ static inline unsigned chain_cache_toplevel(
 		struct uniqtype *array_element_type = UNIQTYPE_ARRAY_ELEMENT_TYPE(cur_u);
 		uintptr_t array_base = cur_u_addr;
 		uintptr_t array_end = cur_u_addr + cur_u->pos_maxoff;
-		/* If our test-type instance was not found at offset zero,
-		 * or if our array period does not equal the test type size,
-		 * we record a containment fact in the uniqtype itself. */
-		if (0 != (initial_u_addr - cur_u_addr) % array_element_type->pos_maxoff
-			|| nocache_args->test_type->pos_maxoff != array_element_type->pos_maxoff)
-		{
-			// cache a containment fact
-			array_element_type->cache_word = (struct alloc_addr_info) {
-				.addr = (unsigned long) nocache_args->test_type,
-				.bits = (initial_u_addr - cur_u_addr) % array_element_type->pos_maxoff
-			};
-		}
 		cache_is_a((char*) array_base,
 			/* range_limit */ (char*) array_end,
 			/* period */ array_element_type->pos_maxoff,
@@ -983,17 +968,9 @@ static inline unsigned chain_cache_toplevel(
 		return 1;
 	}
 	// didn't find an array; or we may be a top-level object. Just cache that object
-	if (0 != initial_u_addr - cur_u_addr)
-	{
-		// cache a containment fact
-		cur_u->cache_word = (struct alloc_addr_info) {
-			.addr = (unsigned long) nocache_args->test_type,
-			.bits = (initial_u_addr - cur_u_addr)
-		};
-	}
 	cache_is_a(/* range_base */ (char*) cur_u_addr,
-		/* range_limit */ (char*) cur_u + cur_u->pos_maxoff,
-		/* period */ nocache_args->test_type->pos_maxoff,
+		/* range_limit */ (char*) cur_u_addr + cur_u->pos_maxoff,
+		/* period */ cur_u->pos_maxoff,
 		/* offset_to_a_t */ initial_u_addr - cur_u_addr,
 		/* t */ nocache_args->test_type,
 		/* depth */ 1 /* HACK FIXME */);
@@ -1728,9 +1705,10 @@ static _Bool holds_pointer_of_degree(struct uniqtype *u, int d, unsigned target_
 	/* Descend the subobject hierarchy until we can't go any further (since pointers
 	 * are atomic. */
 	unsigned distance_traversed = 0;
+	struct uniqtype *containing_t = NULL;
 	struct uniqtype_rel_info *contained_pos = NULL;
 	struct uniqtype *deepest = __liballocs_deepest_span(u, target_offset,
-			&distance_traversed, NULL);
+			&distance_traversed, &contained_pos, &containing_t);
 	if (distance_traversed == target_offset && UNIQTYPE_IS_POINTER_TYPE(deepest))
 	{
 		_Bool depth_okay = pointer_has_degree(deepest, d);
@@ -1770,7 +1748,7 @@ static _Bool is_generic_pointer_type(struct uniqtype *t)
 static _Bool is_abstract_pointer_type(struct uniqtype *t)
 {
 	return UNIQTYPE_IS_POINTER_TYPE(t)
-		&& t->make_precise;
+		&& LIBCRUNCH_MAKE_PRECISE_FN(t);
 }
 
 int __loosely_like_a_internal(const void *obj, const void *arg)
@@ -2143,7 +2121,6 @@ struct uniqtype *get_or_create_type_of_pointer_to(struct uniqtype *t)
 	if (found_existing) return (struct uniqtype *) found_existing;
 	return NULL; // FIXME: dlalloc/dlbind it
 }
-extern struct uniqtype *pointer_to___uniqtype____PTR___PTR_void;
 int __can_hold_pointer_internal(const void *obj, const void *value)
 {
 	struct allocator *obj_a;
@@ -2176,7 +2153,7 @@ int __can_hold_pointer_internal(const void *obj, const void *value)
 	unsigned distance_traversed;
 	struct uniqtype *type_of_pointer_being_stored_to = __liballocs_deepest_span(
 		cur_obj_within_alloc_uniqtype, obj_target_offset_within_uniqtype,
-		&distance_traversed, NULL
+		&distance_traversed, NULL, NULL
 	);
 	
 	struct allocator *value_pointee_a = NULL;
@@ -2309,7 +2286,7 @@ int __can_hold_pointer_internal(const void *obj, const void *value)
 			obj_alloc_size_bytes,
 			/* "pointer to value pointee type"! how do we find this? */
 			//get_or_create_type_of_pointer_to(args.out_seen_at_target_offset),
-			pointer_to___uniqtype____PTR_void,
+			__liballocs_get_or_create_address_type(pointer_to___uniqtype__void),
 			obj_a,
 			obj_alloc_start,
 			obj_alloc_uniqtype
@@ -2385,6 +2362,7 @@ void __wrap___notify_copy(void *dest, const void *src, size_t n)
 	 * gcc 4.9.2 miscompiles this by returning 0 (xor eax,eax).
 	 * HACK around this with an "out" label for now. */
 	if (!__libcrunch_bounds_bases_region_00) goto out;
+	static void *(*orig_memmove)(void *, const void *, size_t);
 	
 	// HACK: a bit stronger -- WHY? this breaks Softbound emulation unless we do the init here
 	// if (!__libcrunch_is_initialized) goto out;
@@ -2852,7 +2830,8 @@ __libcrunch_bounds_t
 (const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
 	++__libcrunch_fetch_bounds_called; // TEMP
-	/* If we have one-past pointers, pretend we're asking for one before. */
+	/* If we have one-past pointers, pretend we're asking for one before.
+	 * FIXME: why not blanket-detrap? why just one-past? */
 	if (__libcrunch_ptr_trap_bits(ptr) == LIBCRUNCH_TRAP_ONE_PAST)
 	{
 		ptr = (void*) __libcrunch_detrap((char*) ptr - t->pos_maxoff);
@@ -2877,6 +2856,16 @@ __libcrunch_bounds_t
 (const void *ptr, const void *derived_ptr, struct uniqtype *t)
 {
 	if (!ptr) return __make_bounds(0, 1);
+	/* If we have one-past pointers, pretend we're asking for one before.
+	 * FIXME: why not blanket-detrap? why just one-past? */
+	if (__libcrunch_ptr_trap_bits(ptr) == LIBCRUNCH_TRAP_ONE_PAST)
+	{
+		ptr = (void*) __libcrunch_detrap((char*) ptr - t->pos_maxoff);
+	}
+	if (__libcrunch_ptr_trap_bits(derived_ptr) == LIBCRUNCH_TRAP_ONE_PAST)
+	{
+		derived_ptr = (void*) __libcrunch_detrap((char*) derived_ptr - t->pos_maxoff);
+	}
 	Dl_info i = dladdr_with_cache(ptr);
 	if (i.dli_fname && i.dli_sname)
 	{
@@ -2935,7 +2924,7 @@ void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const
 	__libcrunch_bounds_t dest_alloc_ptrwise_bounds = __peek_argument_bounds(
 		/* really */ 1, /* offset */ 0, /* val */ srcval, "fake peek in " __FILE__);
 
-	struct uniqtype *toplevel_cached_target_alloc_type = __liballocs_get_cached_object_type(dest);
+	struct uniqtype *toplevel_cached_target_alloc_type = __libcrunch_get_cached_object_type(dest);
 	struct uniqtype *cached_target_alloc_type = toplevel_cached_target_alloc_type;
 	if (cached_target_alloc_type)
 	{
@@ -2946,7 +2935,7 @@ void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const
 		struct uniqtype_rel_info *cur_contained_pos = NULL;
 		unsigned distance_traversed = 0;
 		struct uniqtype *deepest = __liballocs_deepest_span(
-				cached_target_alloc_type, target_offset, &distance_traversed, NULL);
+				cached_target_alloc_type, target_offset, &distance_traversed, NULL, NULL);
 		if (distance_traversed != target_offset ||
 				!UNIQTYPE_IS_POINTER_TYPE(deepest)) cached_target_alloc_type = NULL;
 		else cached_target_alloc_type = deepest;
@@ -2959,7 +2948,7 @@ void (__attribute__((nonnull(1))) __store_pointer_nonlocal_via_voidptrptr)(const
 		{
 			/* Okay, try the cache for that too. We don't officially need the type
 			 * of the srcval, but for now I'm more comfortable if we check it agrees. */
-			static_guessed_srcval_pointee_type = __liballocs_get_cached_object_type(srcval);
+			static_guessed_srcval_pointee_type = __libcrunch_get_cached_object_type(srcval);
 		}
 		if (!static_guessed_srcval_pointee_type
 			/* If it really is a void* object, we can go ahead  */
@@ -3007,19 +2996,24 @@ extern __thread unsigned long *volatile __bounds_sp __attribute__((weak,alias("_
 
 /* Provide out-of-line versions of all the (useful) inlines in libcrunch_cil_inlines.h. */
 
-void __libcrunch_ool_check_cache_sanity(struct __liballocs_memrange_cache *cache)
+void __libcrunch_ool_check_cache_sanity(struct __libcrunch_memrange_cache *cache)
 {
-	__liballocs_check_cache_sanity(cache);
+	__libcrunch_check_cache_sanity(cache);
 }
 
-struct __liballocs_memrange_cache_entry_s *__libcrunch_ool_cache_lookup(struct __liballocs_memrange_cache *cache, const void *obj, struct uniqtype *t, unsigned long require_period)
+struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_type(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t)
 {
-	return __liballocs_memrange_cache_lookup(cache, obj, t, require_period);
+	return __libcrunch_memrange_cache_lookup_with_type(cache, obj, t);
 }
 
-struct uniqtype * __libcrunch__ool_get_cached_object_type(const void *addr)
+struct __libcrunch_memrange_cache_entry_s *__libcrunch_ool_cache_lookup_with_size(struct __libcrunch_memrange_cache *cache, const void *obj, struct uniqtype *t, unsigned sz)
 {
-	return __liballocs_get_cached_object_type(addr);
+	return __libcrunch_memrange_cache_lookup_with_size(cache, obj, sz);
+}
+
+struct uniqtype * __libcrunch_ool_get_cached_object_type(const void *addr)
+{
+	return __libcrunch_get_cached_object_type(addr);
 }
 
 void *__libcrunch_ool_trap(const void *ptr, unsigned short tag)

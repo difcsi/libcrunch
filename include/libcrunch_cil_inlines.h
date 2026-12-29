@@ -2,6 +2,8 @@
 #define LIBCRUNCH_CIL_INLINES_H_
 
 #include "liballocs_cil_inlines.h"
+#include "uniqtype-defs.h"
+#include "libcrunch_cache.h"
 
 #ifndef unlikely
 #define __libcrunch_defined_unlikely
@@ -19,6 +21,14 @@
 //#else
 //#define assert(cond)
 //#endif
+#endif
+
+#ifdef IN_LIBCRUNCH
+extern struct uniqtype *pointer_to___uniqtype__signed_char;
+extern struct uniqtype *pointer_to___uniqtype__unsigned_char;
+#else
+extern struct uniqtype __uniqtype__signed_char$8;
+extern struct uniqtype __uniqtype__unsigned_char$8;
 #endif
 
 // #define LIBCRUNCH_WORDSIZE_BOUNDS 1 /* HACK temporary */
@@ -146,7 +156,7 @@ extern unsigned long __libcrunch_ptr_derivations __attribute__((weak));
 extern unsigned long __libcrunch_ptr_derefs __attribute__((weak));
 extern unsigned long __libcrunch_ptr_stores __attribute__((weak));
 
-extern struct __liballocs_memrange_cache /* __thread */ __libcrunch_fake_bounds_cache;
+extern struct __libcrunch_memrange_cache /* __thread */ __libcrunch_fake_bounds_cache;
 
 #ifndef LIBCRUNCH_TRAP_TAG_SHIFT
 #define LIBCRUNCH_TRAP_TAG_SHIFT 49 /* FIXME: good for x86-64, less good for others */
@@ -343,9 +353,9 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __is_aU )(cons
 	// now we're really started 
 	__libcrunch_begun++; 
 
-	struct __liballocs_memrange_cache_entry_s *hit = __liballocs_memrange_cache_lookup(
-		&__liballocs_ool_cache,
-		obj, (struct uniqtype*) uniqtype, 0);
+	struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_type(
+		&__libcrunch_ool_cache,
+		obj, (struct uniqtype*) uniqtype);
 	if (hit)
 	{
 		// hit!
@@ -569,9 +579,9 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __can_hold_poi
 	__libcrunch_begun++;
 	/* First we look in the cache for any pointer-sized object
 	 * at the target site. Then if it's a pointer... */
-	struct __liballocs_memrange_cache_entry_s *hit = __liballocs_memrange_cache_lookup(
-		&__liballocs_ool_cache,
-		target, NULL, 0);
+	struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_with_size(
+		&__libcrunch_ool_cache,
+		target, sizeof (void*));
 	if (hit)
 	{
 		/* We succeed iff hit->t is a pointer type
@@ -579,12 +589,11 @@ extern inline int (__attribute__((always_inline,gnu_inline,used)) __can_hold_poi
 		// FIXME: replace these nasty hardcoded constants with
 		// use of macros that we can generate from dwarfidl of struct uniqtype
 		// (for clients that can't afford to include uniqtype-defs.h)
-		char kind = *((char*)(unsigned long) hit->t + 0xc);
-		if (UNIQTYPE_QD_KIND(hit->t) == 8)
+		if (UNIQTYPE_QD_KIND(hit->t) == 8 /* pointer */)
 		{
-			struct __liballocs_memrange_cache_entry_s *hit2 = __liballocs_memrange_cache_lookup(
-				&__liballocs_ool_cache,
-				value, UNIQTYPE_QD_RELATED0_T(hit->t), 0);
+			struct __libcrunch_memrange_cache_entry_s *hit2 = __libcrunch_memrange_cache_lookup_with_type(
+				&__libcrunch_ool_cache,
+				value, UNIQTYPE_QD_RELATED0_T(hit->t));
 			if (hit2)
 			{
 				++__libcrunch_is_a_hit_cache;
@@ -883,11 +892,11 @@ extern void __ensure_bounds_in_cache(unsigned long ptr, __libcrunch_bounds_t ptr
 extern inline void ( __attribute__((always_inline,gnu_inline)) __prefill_cache_hint)(unsigned long ptr, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t);
 extern inline void ( __attribute__((always_inline,gnu_inline)) __prefill_cache_hint)(unsigned long ptr, __libcrunch_bounds_t ptr_bounds, struct uniqtype *t)
 {
-	// __ensure_bounds_in_cache(ptr, ptr_bounds, t);
+	__ensure_bounds_in_cache(ptr, ptr_bounds, t);
 }
 
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t __attribute__((unused)), unsigned long t_sz);
-extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t __attribute__((unused)), unsigned long t_sz)
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t, unsigned long t_sz);
+extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used)) __fetch_bounds_from_cache)(const void *ptr, const void *derived_ptr_maybetrapped, struct uniqtype *t, unsigned long t_sz)
 {
 	/* We understand trap ptrs */
 	const void *testptr;
@@ -897,26 +906,46 @@ extern inline __libcrunch_bounds_t (__attribute__((always_inline,gnu_inline,used
 	} else testptr = ptr;
 	const void *derived = (const void *) __libcrunch_detrap(derived_ptr_maybetrapped);
 	
-	/* If we hit the is-a cache, we can return an answer inline. */
-	struct __liballocs_memrange_cache_entry_s *hit = __liballocs_memrange_cache_lookup(
-			&__liballocs_ool_cache, testptr, NULL, /* t->pos_maxoff */ t_sz);
-	if (hit)
+	/* If we hit the is-a cache, we can return an answer inline. There are several
+	 * different ways this can pan out. See the cases listed in libcrunch_cache.h */
+	struct __libcrunch_memrange_cache_entry_s *hit = __libcrunch_memrange_cache_lookup_range(
+			&__libcrunch_ool_cache, testptr);
+	// case 1: top-level match
+	if (hit &&
+		QUERY_SIZE_MATCHES_TOPLEVEL_RANGE(*hit, ptr, t_sz)
+	)
 	{
 		/* Is ptr actually a t? If not, we're in trouble!
 		 * Maybe it's one-past and we just de-trapped it? 
 		 * NO, we handle that in caller. */
-		//if (unlikely(!hit->result, 0))
-		//{
-		//	// loop: goto loop; /* internal error! this shouldn't happen! etc. */
-		//	__asm__ volatile ("ud2");
-		//}
-		/* HMM. Commented this abort out since I'm now less sure that it's a good idea.
-		 * See the bounds-toint test case. */
-		/* Does "obj" include "derivedfrom"? */
 		return __make_bounds((unsigned long) hit->range_base, (unsigned long) hit->range_limit);
 	}
-	else if (unlikely((hit = __liballocs_memrange_cache_lookup(
-			&__libcrunch_fake_bounds_cache, testptr, NULL, /* t->pos_maxoff */ t_sz), hit != (void*)0)))
+	// case 2a: offset range match (singleton)
+	// means that obj points at a single instance of t
+	else if (hit &&
+		QUERY_SIZE_MATCHES_OFFSET_RANGE_SINGLETON(*hit, ptr, t_sz)
+	)
+	{
+		return __make_bounds((unsigned long) ptr, (unsigned long) ptr + t_sz);
+	}
+	// case 2b: offset range match (array)
+	// means that obj points at/into an array, with the right modulus for that array
+	// so we want to return the bounds of the whole array
+	else if (hit &&
+		QUERY_SIZE_MATCHES_OFFSET_RANGE_ARRAY(*hit, ptr, t_sz)
+	)
+	{
+		/* What are the array bounds? They're
+		 * range_base + (diff-rounded-down-to-range-period) + offset_to_t,
+		 * the same + size of array */
+		unsigned long base = (unsigned long) hit->range_base +
+				( /* round down */ hit->period * ((LIBCRUNCH_CACHE_DIFF(*hit, ptr)) / hit->period)) +
+				hit->offset_to_t;
+		return __make_bounds(base, base + UNIQTYPE_QD_SIZE(hit->t));
+	}
+
+	if (unlikely((hit = __libcrunch_memrange_cache_lookup_with_size(
+			&__libcrunch_fake_bounds_cache, testptr, /* t->pos_maxoff */ t_sz), hit != (void*)0)))
 	{
 		/* We hit a "fake" entry that we use to suppress repeated failures for
 		 * unknown allocations. Bump up the cached limit to that it includes
@@ -1133,7 +1162,28 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 	/* We've failed a primary check, so tell the compiler what that means. */
 	if (!(pre_detrap_addr - naive_base >= size)) __builtin_unreachable();
 	// ensure valid bounds
-	if (__libcrunch_bounds_invalid(*p_derivedfrom_bounds, derivedfrom))
+	if (__libcrunch_bounds_invalid(*p_derivedfrom_bounds, derivedfrom)
+#ifndef LIBCRUNCH_NO_POINTER_TYPE_INFO
+			||
+			/* Since we're 'experimentally' not widening bounds on cast to char*,
+			 * we need the secondary path to re-fetch them. FIXME: I think it'd
+			 * be better to use (after defining it) UNIQTYPE_IS_CHAR_8BIT_TYPE()
+			 * rather than linking to specific uniqtypes.
+			 *
+			 * Note that this only applies if we have type info. Otherwise we
+			 * should never be narrowing the bounds beyond the allocation limits,
+			 * or at least not expecting a cast to char* to widen them again. */
+#ifdef IN_LIBCRUNCH
+			(  t == pointer_to___uniqtype__signed_char
+			|| t == pointer_to___uniqtype__unsigned_char
+			)
+#else
+			(  t == &__uniqtype__signed_char$8
+			|| t == &__uniqtype__unsigned_char$8
+			)
+#endif
+#endif
+	)
 	{
 		/* In the out-of-line fetch-bounds path is the code for cache lookup, 
 		 * fake bounds handling and calling liballocs. 
@@ -1141,7 +1191,9 @@ extern inline _Bool (__attribute__((always_inline,gnu_inline,used,nonnull(1,3)))
 		 * both *p_derived and derivedfrom.
 		 * -- not much solution that I can see, because of fake bounds creation
 		 * PROBLEM: one of these pointers might currently be trapped.
-		 * -- AH, fetch_bounds deals with this.
+		 * -- AH, fetch_bounds (inline) deals with this. Only for one-past?
+		 * PROBLEM: if we are without type info, we might be calling dladdr,
+		 * but our pointer 
 		 */
 		*p_derivedfrom_bounds = __fetch_bounds_ool_to_use(derivedfrom, *p_derived, t);
 	}
